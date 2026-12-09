@@ -1,0 +1,38 @@
+Eta 输入法 (EtaIME)
+Copyright 2026 etaimelab
+
+本产品包含来自第三方、按各自许可分发的素材与代码。
+
+===========================================================================
+1. Material Symbols / Material Design Icons
+   https://github.com/google/material-design-icons
+   许可：Apache License 2.0
+   使用范围：res/drawable/ic_*.xml（由 tools/fetch_icons.py 从官方 SVG 转换）
+   图标：backspace, keyboard_return, keyboard_capslock, space_bar, mood, mic,
+         translate, auto_awesome, content_paste, settings, language,
+         keyboard_hide, expand_less, expand_more, check, close, undo,
+         content_copy, more_horiz, arrow_upward
+   说明：仅使用图标，未使用 Google 商标；本项目与 Google 无关联、未获其背书。
+
+===========================================================================
+2. FlorisBoard
+   https://github.com/florisboard/florisboard
+   许可：Apache License 2.0
+   使用范围：键盘尺寸体系（键宽/键高/键间距/圆角/候选胶囊圆角）作为设计参考，
+             未拷贝其源代码。
+
+===========================================================================
+3. jieba 词频词表 (dict.txt)
+   https://github.com/fxsjy/jieba
+   许可：MIT License
+   使用范围：assets/pinyin.txt 的词表与词频来源（生成脚本 tools/gen_dict.py）
+
+===========================================================================
+4. pinyin-data
+   https://github.com/mozillazg/pinyin-data
+   许可：MIT License
+   使用范围：assets/pinyin.txt 的汉字读音来源
+
+===========================================================================
+Apache License 2.0 全文见 LICENSE。
+MIT 许可要点：保留版权与许可声明，作者不提供担保。

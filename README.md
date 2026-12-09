@@ -1,0 +1,173 @@
+# Eta 输入法
+
+一个 **能连 Eta 的 Android 输入法**：拼音打字是本地词库，选中文字后可以直接让 Eta 里的模型帮你润色、翻译、续写、精简、改写正式语气、解释，结果一键插回输入框。
+
+- 语言：**Kotlin**（100% Kotlin，无 Java 业务代码）
+- 包名：`com.eta.ime`
+- 最低版本：Android 14（API 34），targetSdk 36
+- 体积：约 1.1 MB（不打包任何第三方 SDK，不联网除模型接口外无请求）
+- 签名：项目维护者私钥（见「签名」一节）
+
+![键盘](docs/screenshots/keyboard-light.png)
+![设置](docs/screenshots/settings.png)
+
+---
+
+## 1. 它做什么
+
+| 能力 | 说明 |
+| --- | --- |
+| 拼音输入 | 全拼 + 前缀补全 + 用户选词记忆，词库 4.2 万条读音 / 8 万词条（`assets/pinyin.txt`） |
+| 中英混输 | 空格/回车即上屏，`中/英` 键切换；英文模式直接字母上屏 |
+| 符号页 | `?123` 切换数字符号，长按出二级符号（`，`→`、`，`。`→`？`…） |
+| 候选栏 | Canvas 自绘胶囊候选，首个候选高亮为强调色；点击选词并记忆词频 |
+| 顶部 AI 动作条 | `润色 / 翻译 / 续写 / 精简 / 正式 / 解释`，把光标前文（或选中文本）交给 Eta 里的模型 |
+| 结果回填 | 模型结果变成一排候选，点一下插回原输入框；「回到原文」可撤销 |
+| 交给 Eta | `在 Eta 里继续`：把当前文本 `ACTION_SEND` 给 Eta 主界面继续处理 |
+| 剪贴板 | 键盘顶栏读取最近剪贴板，一键上屏（Android 13+ 系统气泡提示由系统控制） |
+| 手感 | 按键震动 / 按键音 / 键盘高度（220–340dp）/ 四套主题（酷安冷灰、清透白、深灰、纯黑） |
+| 崩溃日志 | 本地落盘（`files/crash/`），设置页可查看/导出，**不自动上传** |
+| 更新 | 启动后静默检查 GitHub Releases，只在设置页提示；点「下载」→ 系统安装器二次确认才装 |
+| 自检 | 设置页内置「键盘外观预览」「键盘自测」，无需真实输入框也能看效果 |
+
+---
+
+## 2. 怎么连上 Eta
+
+输入法不是 Eta 的插件，也不在 Eta 进程里跑。它复用**同一套 provider 配置**去调用同一个兼容 OpenAI 的端点，提供三种接法（任选其一）：
+
+### ① 从 Eta 导入（推荐，需要 root）
+
+设置 → `① 从 Eta 导入配置`。
+实现方式：`su -c cat /data/data/io.github.mangi.eta.coexist/databases/eta.db` 读一份快照到应用私有目录，再用 `SQLiteDatabase` 只读打开，取 `model_providers` / `provider_models`：
+
+```sql
+select id, type, name, base_url, api_key
+from model_providers
+where is_enabled = 1 and api_key != ''
+order by sort_order;
+```
+
+密钥只写进本应用 `SharedPreferences`，界面上以密码框显示，日志与崩溃文件不会写出它。
+
+### ② 侧载配置文件（免 root）
+
+```bash
+# 装机后放（com.eta.ime 的卸载会带走外部目录）
+cat > /sdcard/Android/data/com.eta.ime/files/config.json <<'JSON'
+{
+  "base_url": "https://你的端点",
+  "api_key": "sk-...",
+  "model": "模型 ID",
+  "provider_name": "显示用名字"
+}
+JSON
+```
+
+应用启动时（设置页 / 键盘服务）检测到未配置就自动读取这个文件。
+
+### ③ 手动填写
+
+设置页三个输入框：`Base URL`、`API Key`、`模型 ID`，点 `② 保存并测试` 会真的发一次 `ping` 请求并显示返回内容（例如「连接正常，模型回了：OK」）。
+
+> 端点拼接规则：base 去掉尾部 `/`，若不以 `/v1` 结尾则补 `/v1`，最后加 `/chat/completions`。Anthropic / Gemini 原生协议不在本版支持范围内（Eta 里其它 `openai_compatible` provider 都能直接用）。
+
+---
+
+## 3. 构建
+
+### A. Android Studio（推荐给二次开发）
+
+```bash
+git clone <你的仓库地址> eta-ime
+cd eta-ime
+# 需要 JDK 17+、Android SDK 34
+./gradlew assembleRelease      # 需自行配置签名；不配则 assembleDebug
+```
+
+Gradle 工程里 `namespace = "com.eta.ime"`，`versionCode/versionName` 与本地脚本保持一致。
+
+### B. 不用 Gradle 的本地脚本（本机就是这条路打出来的 APK）
+
+`build-local.sh` 直接串 `aapt2 → javac(R.java) → kotlinc → d8 → zipalign → apksigner`，产物 1.1MB：
+
+```bash
+./build-local.sh debug     # 未签名，快速验证编译
+./build-local.sh release   # 用 keystore/eta-ime.jks 签名
+```
+
+脚本里的工具路径是这台机器上现成的 arm64 工具链（`/usr/lib/android-sdk/build-tools/debian`、`/workspace/.sdk/**`），换机器时改文件顶部的 `SDK`、`BT`、`JAVA21` 三个变量即可。
+
+**踩过的两个坑（写在这里省你时间）**：
+
+1. Kotlin 标准库必须作为 d8 的 **program input** 一起 dex，否则装上就 `ClassNotFoundException: kotlin.jvm.internal.Intrinsics`。
+2. kotlinc 2.1.0 在 JDK 25 上会 `IllegalArgumentException: 25.0.5.1`（版本号四段解析崩溃），必须用 JDK 21 跑编译。
+
+### 词库与图标（可重新生成）
+
+```bash
+python3 tools/gen_dict.py     # jieba 词频表 + pinyin-data → assets/pinyin.txt
+python3 tools/fetch_icons.py  # google/material-design-icons → res/drawable/ic_*.xml
+```
+
+---
+
+## 4. 签名
+
+签名是**这个项目个人的私钥**，不进仓库：
+
+```bash
+bash tools/make_keystore.sh   # 生成 keystore/eta-ime.jks + 随机口令 password.txt
+```
+
+- 证书：`CN=EtaIME (personal build), OU=Personal, O=etaimelab, C=CN`，RSA 4096，有效期 100 年
+- `keystore/` 已被 `.gitignore` 排除。**换机前请离线备份**，丢了它老用户就无法覆盖安装升级
+- 想让别人一起发版：把 keystore 和口令交给信任的人，或用 CI 的 Secret 注入（`KEYSTORE_BASE64` / `KEYSTORE_PASSWORD`）
+
+---
+
+## 5. 更新策略（静默检查，绝不静默安装）
+
+```
+启动 → 后台请求 GitHub Releases API → 有新版就在设置页显示一行
+     → 用户点「下载」→ 下载到 cacheDir
+     → FileProvider 交给系统安装器 → 用户在系统弹窗里点「安装」
+```
+
+- 仓库地址在 `update/Updater.kt` 的 `REPO` 常量（`owner/repo`），发布时把 APK 传成 Release 资产即可
+- 只认 `tag_name` 比当前 `versionName` 大的版本，比对是逐段的数字比较，`1.0.10 > 1.0.9`
+- 需要 `REQUEST_INSTALL_PACKAGES`；Android 8+ 首次要走一次「允许来自此来源」
+- 用户不同意就永远不装：没有 `PackageInstaller` 静默通道、没有无障碍模拟点击
+
+---
+
+## 6. 日志与隐私
+
+- 不做任何统计埋点、不接第三方 SDK、没有设备指纹
+- 崩溃：`Thread.setDefaultUncaughtExceptionHandler` → `files/crash/crash-<时间>.txt`，只保留最近 20 份；键盘视图构建异常也会记一份并以「只显示键盘本体」兜底
+- 设置 → 诊断：列出崩溃文件、一键导出成文本、清空
+- 上屏的文本只在你按下 AI 动作键时才发给你自己配置的端点；拼音和候选全在本地
+
+---
+
+## 7. 第三方资源与许可
+
+| 资源 | 用途 | 许可 |
+| --- | --- | --- |
+| [google/material-design-icons](https://github.com/google/material-design-icons) Material Symbols | 功能键图标（`backspace / keyboard_return / keyboard_capslock / space_bar / mood / mic / translate / auto_awesome / content_paste / settings / language / keyboard_hide / undo / content_copy / more_horiz / arrow_upward`） | Apache-2.0 |
+| [florisboard/florisboard](https://github.com/florisboard/florisboard) | 键宽/间距/候选胶囊圆角等尺寸体系参考（**只取数值，未拷贝代码**） | Apache-2.0 |
+| [fxsjy/jieba](https://github.com/fxsjy/jieba) `dict.txt` | 词频词表 | MIT |
+| [mozillazg/pinyin-data](https://github.com/mozillazg/pinyin-data) | 汉字读音 | MIT |
+
+图标以 VectorDrawable 形式内置（`tools/fetch_icons.py` 从官方 SVG 转换，viewBox `0 -960 960 960` 需用 `<group translateY="960">` 平移进正区间）。详见 `NOTICE`。
+
+本项目以 Apache-2.0 发布，见 `LICENSE`。
+
+---
+
+## 8. 已知边界
+
+- 词库是「高频词 + 单字」的精简版，没有词性/联想；想换完整 Rime 词表，按 `pinyin.txt` 的 `拼音 词1 词2 …` 格式覆盖即可
+- 简拼、双拼、九宫格、手写、语音尚未实现（`PinyinEngine.candidates` 留了扩展点）
+- 不支持 Anthropic / Gemini 原生协议；不支持多用户/工作资料
+- 虚拟显示（`--display 40`）下系统不会把输入法挂上去，所以自动化验证走的是「键盘外观预览」页（同一套 `KeyboardView`）

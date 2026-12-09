@@ -1,0 +1,26 @@
+# ---- 构建产物 ----
+build/
+app/build/
+.gradle/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# ---- 签名材料（绝不入库） ----
+keystore/
+*.jks
+*.keystore
+*.p12
+password.txt
+
+# ---- 生成中间物 ----
+tools/dict-cache/
+*.zip
+*.log
+
+# ---- 系统垃圾 ----
+.DS_Store
+Thumbs.db

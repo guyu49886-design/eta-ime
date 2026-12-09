@@ -1,0 +1,552 @@
+package com.eta.ime
+
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.inputmethodservice.InputMethodService
+import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.text.InputType
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import com.eta.ime.ai.AiAction
+import com.eta.ime.ai.EtaClient
+import com.eta.ime.crash.CrashLogger
+import com.eta.ime.data.Prefs
+import com.eta.ime.keyboard.Key
+import com.eta.ime.keyboard.KeyType
+import com.eta.ime.keyboard.KeyboardView
+import com.eta.ime.keyboard.Layouts
+import com.eta.ime.keyboard.Palette
+import com.eta.ime.keyboard.Themes
+import com.eta.ime.pinyin.PinyinEngine
+import com.eta.ime.ui.SettingsActivity
+
+/**
+ * 输入法主体：顶部一栏在「候选 / AI 动作 / AI 结果」之间切换，下面是自绘键盘。
+ */
+class ImeService : InputMethodService() {
+
+    private lateinit var prefs: Prefs
+    private lateinit var pinyin: PinyinEngine
+    private var palette: Palette = Themes.COOL
+
+    private var keyboard: KeyboardView? = null
+    private var bar: LinearLayout? = null
+    private var barScroll: HorizontalScrollView? = null
+
+    private val composing = StringBuilder()
+    private val candidates = ArrayList<String>()
+    private var zh = true
+    private var sym = false
+    private var shift = false
+
+    private var pendingResult: String? = null
+    private var lastSource = ""
+    private var replaceSource = false
+    private var lastIc: InputConnection? = null
+    private var requestSeq = 0
+
+    private val ui = Handler(Looper.getMainLooper())
+
+    override fun onCreate() {
+        super.onCreate()
+        prefs = Prefs(this)
+        pinyin = PinyinEngine(this)
+        palette = Themes.byId(prefs.theme)
+        if (!prefs.configured) {
+            EtaClient.loadSidecar(this, prefs)
+            prefs.firstRun = false
+        }
+    }
+
+    override fun onCreateInputView(): View {
+        // 任何布局异常都不能让键盘变成空白：兜底只显示键盘本体
+        return try {
+            buildInputView()
+        } catch (t: Throwable) {
+            CrashLogger.log(this, "onCreateInputView", t)
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(Themes.byId(prefs.theme).bg)
+                addView(
+                    KeyboardView(this@ImeService).apply {
+                        this.palette = Themes.byId(prefs.theme)
+                        this.rows = Layouts.letters
+                        onFeedback = { feedback() }
+                        onKey = { key, long -> handleKey(key, long) }
+                    },
+                    LinearLayout.LayoutParams(MATCH_PARENT, dp(prefs.keyboardHeightDp))
+                )
+            }
+        }
+    }
+
+    private fun buildInputView(): View {
+        palette = Themes.byId(prefs.theme)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(palette.bg)
+        }
+
+        bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), 0, dp(6), 0)
+        }
+        barScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(bar, ViewGroup.LayoutParams(WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        root.addView(barScroll, LinearLayout.LayoutParams(MATCH_PARENT, dp(46)))
+
+        keyboard = KeyboardView(this).apply {
+            this.palette = this@ImeService.palette
+            this.rows = Layouts.letters
+            this.zh = this@ImeService.zh
+            onFeedback = { feedback() }
+            onKey = { key, long -> handleKey(key, long) }
+        }
+        root.addView(
+            keyboard,
+            LinearLayout.LayoutParams(MATCH_PARENT, dp(prefs.keyboardHeightDp))
+        )
+
+        showActionBar()
+        return root
+    }
+
+    override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
+        super.onStartInputView(info, restarting)
+        palette = Themes.byId(prefs.theme)
+        composing.setLength(0)
+        candidates.clear()
+        sym = false
+        shift = false
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+        val st = imm?.currentInputMethodSubtype
+        val tag = if (Build.VERSION.SDK_INT >= 24) st?.languageTag else st?.locale
+        if (!tag.isNullOrBlank()) zh = tag.lowercase().startsWith("zh")
+        // 密码框不做任何 AI
+        if (info.inputType and InputType.TYPE_TEXT_VARIATION_PASSWORD != 0) {
+            pendingResult = null
+        }
+        syncKeyboard()
+        if (pendingResult == null) showActionBar() else pendingResult?.let { showResult(it) }
+        cacheClipboard()
+    }
+
+    override fun onFinishInput() {
+        composing.setLength(0)
+        candidates.clear()
+        super.onFinishInput()
+    }
+
+    override fun onEvaluateFullscreenMode(): Boolean = false
+
+    // ---------------- 键盘状态 ----------------
+
+    private fun syncKeyboard() {
+        keyboard?.let {
+            it.palette = palette
+            it.rows = if (sym) Layouts.symbols else Layouts.letters
+            it.zh = zh
+            it.shift = shift
+        }
+    }
+
+    private fun refreshBar() {
+        if (composing.isNotEmpty() && zh) renderCandidates() else showActionBar()
+    }
+
+    private fun handleKey(key: Key, long: Boolean) {
+        val ic = currentInputConnection ?: return
+        lastIc = ic
+        when (key.type) {
+            KeyType.AI -> {
+                commitRaw(ic)
+                if (long) showActionBar() else runAction(AiAction.POLISH)
+            }
+            KeyType.SHIFT -> {
+                shift = !shift
+                syncKeyboard()
+            }
+            KeyType.LANG -> {
+                commitRaw(ic)
+                zh = !zh
+                sym = false
+                shift = false
+                syncKeyboard()
+                showActionBar()
+            }
+            KeyType.SYM -> {
+                sym = true
+                syncKeyboard()
+            }
+            KeyType.ABC -> {
+                sym = false
+                syncKeyboard()
+            }
+            KeyType.BACKSPACE -> doBackspace(ic)
+            KeyType.ENTER -> {
+                commitRaw(ic)
+                sendKey(ic, KeyEvent.KEYCODE_ENTER)
+            }
+            KeyType.SPACE -> {
+                if (long) {
+                    (getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager)
+                        ?.showInputMethodPicker()
+                } else if (zh && composing.isNotEmpty()) {
+                    commitCandidate(ic, candidates.firstOrNull() ?: composing.toString())
+                } else {
+                    ic.commitText(" ", 1)
+                }
+            }
+            KeyType.CLIP -> showClipboard()
+            KeyType.EMOJI -> ic.commitText("🙂", 1)
+            KeyType.SETTINGS -> openSettings()
+            KeyType.CHAR -> typeChar(ic, key.label)
+        }
+    }
+
+    private fun typeChar(ic: InputConnection, raw: String) {
+        val ch = raw.firstOrNull() ?: return
+        if (zh && !sym) {
+            if (ch in 'a'..'z') {
+                composing.append(ch)
+                ic.setComposingText(composing, 1)
+                renderCandidates()
+                return
+            }
+            if (composing.isNotEmpty() && ch in '1'..'9') {
+                val idx = ch - '1'
+                candidates.getOrNull(idx)?.let { commitCandidate(ic, it) }
+                return
+            }
+            commitRaw(ic)
+            ic.commitText(raw, 1)
+            return
+        }
+        var out = raw
+        if (!zh && shift && ch.isLetter()) {
+            out = raw.uppercase()
+            shift = false
+            syncKeyboard()
+        }
+        ic.commitText(out, 1)
+    }
+
+    private fun doBackspace(ic: InputConnection) {
+        if (zh && composing.isNotEmpty()) {
+            composing.deleteCharAt(composing.length - 1)
+            if (composing.isEmpty()) ic.finishComposingText()
+            else ic.setComposingText(composing, 1)
+            refreshBar()
+            return
+        }
+        val sel = ic.getSelectedText(0)
+        if (!sel.isNullOrEmpty()) {
+            ic.commitText("", 1)
+            return
+        }
+        val before = ic.getTextBeforeCursor(1, 0)
+        if (!before.isNullOrEmpty()) ic.deleteSurroundingText(1, 0)
+        else sendKey(ic, KeyEvent.KEYCODE_DEL)
+    }
+
+    private fun sendKey(ic: InputConnection, code: Int) {
+        val t = System.currentTimeMillis()
+        ic.sendKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0))
+        ic.sendKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, code, 0))
+    }
+
+    private fun commitCandidate(ic: InputConnection, text: String) {
+        ic.commitText(text, 1)
+        if (composing.isNotEmpty()) pinyin.learn(composing.toString(), text)
+        composing.setLength(0)
+        showActionBar()
+    }
+
+    private fun commitRaw(ic: InputConnection) {
+        if (composing.isEmpty()) return
+        ic.commitText(candidates.firstOrNull() ?: composing.toString(), 1)
+        composing.setLength(0)
+    }
+
+    // ---------------- 顶栏 ----------------
+
+    private fun clearBar() {
+        bar?.removeAllViews()
+    }
+
+    private fun chip(text: String, bg: Int, fg: Int, onClick: (() -> Unit)? = null): TextView {
+        return TextView(this).apply {
+            setText(text)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
+            isSingleLine = true
+            setTextColor(fg)
+            gravity = Gravity.CENTER
+            val pad = dp(11)
+            setPadding(pad, dp(6), pad, dp(6))
+            background = GradientDrawable().apply {
+                setColor(bg)
+                cornerRadius = dp(15).toFloat()
+            }
+            layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).also {
+                it.marginStart = dp(4)
+                it.marginEnd = dp(4)
+            }
+            onClick?.let { setOnClickListener { it() } }
+        }
+    }
+
+    private fun showActionBar() {
+        val b = bar ?: return
+        if (!prefs.showActionBar) {
+            b.removeAllViews()
+            return
+        }
+        pendingResult = null
+        clearBar()
+        AiAction.values().forEach { action ->
+            b.addView(chip(action.label, palette.keyFunc, palette.accent) { runAction(action) })
+        }
+        b.addView(chip("剪贴板", palette.keyFunc, palette.textMuted) { showClipboard() })
+        b.addView(chip("⚙", Color.TRANSPARENT, palette.textMuted) { openSettings() })
+    }
+
+    private fun showBusy(label: String) {
+        val b = bar ?: return
+        clearBar()
+        b.addView(chip(label, palette.keyFunc, palette.text))
+        b.addView(chip("取消", palette.keyFunc, palette.error) { requestSeq++; showActionBar() })
+    }
+
+    private fun showError(msg: String?) {
+        val b = bar ?: return
+        clearBar()
+        val text = (msg ?: "未知错误").replace('\n', ' ').let { if (it.length > 70) it.take(70) + "…" else it }
+        b.addView(chip("⚠ $text", palette.keyFunc, palette.error))
+        b.addView(chip("返回", palette.keyFunc, palette.text) { showActionBar() })
+    }
+
+    private fun showResult(text: String) {
+        val b = bar ?: return
+        pendingResult = text
+        clearBar()
+        b.addView(chip("插入", palette.accent, palette.onAccent) { insertResult(text) })
+        b.addView(chip("去 Eta", palette.keyFunc, palette.accent) { openInEta(text) })
+        b.addView(chip("✕", palette.keyFunc, palette.textMuted) { showActionBar() })
+        val preview = TextView(this).apply {
+            setText(text.replace('\n', ' '))
+            textSize = 13f
+            setTextColor(palette.text)
+            isSingleLine = true
+            setPadding(dp(6), 0, dp(6), 0)
+        }
+        b.addView(preview)
+    }
+
+    private fun renderCandidates() {
+        val b = bar ?: return
+        clearBar()
+        candidates.clear()
+        candidates.addAll(pinyin.candidates(composing.toString()))
+        if (candidates.isEmpty()) {
+            showActionBar()
+            return
+        }
+        candidates.take(24).forEachIndexed { i, word ->
+            val label = if (i == 0) word else "$i. $word"
+            b.addView(chip(label, Color.TRANSPARENT, if (i == 0) palette.accent else palette.text) {
+                currentInputConnection?.let { commitCandidate(it, word) }
+            })
+        }
+    }
+
+    private fun showClipboard() {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val current = cm?.primaryClip?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+        cacheClipboard()
+        val history = prefs.clipboardHistory.split("\u0001").filter { it.isNotBlank() }
+        val items = LinkedHashSet<String>()
+        if (current.isNotBlank()) items.add(current)
+        items.addAll(history)
+        if (items.isEmpty()) {
+            showError("剪贴板是空的")
+            return
+        }
+        val b = bar ?: return
+        clearBar()
+        b.addView(chip("粘贴：", Color.TRANSPARENT, palette.textMuted, null))
+        items.take(8).forEach { text ->
+            val preview = text.replace('\n', ' ').let { if (it.length > 12) it.take(12) + "…" else it }
+            b.addView(chip(preview, palette.keyFunc, palette.text) {
+                currentInputConnection?.commitText(text, 1)
+                showActionBar()
+            })
+        }
+        b.addView(chip("✕", Color.TRANSPARENT, palette.textMuted) { showActionBar() })
+    }
+
+    private fun cacheClipboard() {
+        try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+            val text = cm.primaryClip?.takeIf { it.itemCount > 0 }
+                ?.getItemAt(0)?.coerceToText(this)?.toString() ?: return
+            if (text.isBlank() || text.length > 2000) return
+            val list = prefs.clipboardHistory.split("\u0001").filter { it.isNotBlank() }.toMutableList()
+            list.remove(text)
+            list.add(0, text)
+            prefs.clipboardHistory = list.take(20).joinToString("\u0001")
+        } catch (_: Exception) {
+        }
+    }
+
+    // ---------------- AI ----------------
+
+    private fun runAction(action: AiAction) {
+        val ic = currentInputConnection ?: return
+        lastIc = ic
+        var src: String
+        val sel = ic.getSelectedText(0)
+        if (!sel.isNullOrEmpty()) {
+            src = sel.toString()
+            replaceSource = true
+        } else {
+            src = ic.getTextBeforeCursor(400, 0)?.toString().orEmpty()
+            replaceSource = src.isNotEmpty() && action != AiAction.CONTINUE
+            if (src.length > 400) src = src.takeLast(400)
+        }
+        src = src.trim()
+        if (src.isEmpty() && action != AiAction.CONTINUE) {
+            toast("先输入或选中一段文字")
+            return
+        }
+        lastSource = src
+        request(action, src)
+    }
+
+    private fun request(action: AiAction, src: String) {
+        if (!prefs.configured) {
+            showError("还没配置模型：设置里「从 Eta 导入」或侧载 config.json")
+            return
+        }
+        val seq = ++requestSeq
+        showBusy("Eta 正在想…")
+        val system = AiAction.systemPrompt(prefs)
+        val user = action.build(src)
+        Thread {
+            var out: String? = null
+            var err: String? = null
+            try {
+                out = EtaClient.chat(prefs, system, user)
+            } catch (e: Exception) {
+                err = e.message
+            }
+            val seqNow = seq
+            ui.post {
+                if (seqNow != requestSeq) return@post
+                if (out != null) showResult(out) else showError(err)
+            }
+        }.start()
+    }
+
+    private fun insertResult(text: String) {
+        val ic = currentInputConnection ?: lastIc
+        if (ic == null) {
+            toast("输入框已失效，点一下输入框再试")
+            return
+        }
+        try {
+            ic.beginBatchEdit()
+            if (replaceSource && lastSource.isNotEmpty()) {
+                val before = ic.getTextBeforeCursor(lastSource.length, 0)?.toString()
+                if (before == lastSource) {
+                    if (Build.VERSION.SDK_INT >= 24) {
+                        ic.deleteSurroundingTextInCodePoints(lastSource.length, 0)
+                    } else {
+                        ic.deleteSurroundingText(lastSource.length, 0)
+                    }
+                }
+            }
+            ic.commitText(text, 1)
+            ic.endBatchEdit()
+        } catch (e: Exception) {
+            toast("插入失败：${e.message}")
+        }
+        replaceSource = false
+        lastSource = ""
+        composing.setLength(0)
+        showActionBar()
+    }
+
+    private fun openInEta(text: String) {
+        try {
+            val i = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                setPackage(EtaClient.ETA_PKG)
+                putExtra(Intent.EXTRA_TEXT, text)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(i)
+        } catch (e: Exception) {
+            toast("没能唤起 Eta：${e.message}")
+        }
+    }
+
+    private fun openSettings() {
+        try {
+            startActivity(
+                Intent(this, SettingsActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    // ---------------- 反馈 ----------------
+
+    private fun feedback() {
+        if (prefs.vibrate) {
+            val v = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+            if (Build.VERSION.SDK_INT >= 26) {
+                v.vibrate(VibrationEffect.createOneShot(prefs.vibrateMs.toLong(), 90))
+            } else {
+                @Suppress("DEPRECATION")
+                v.vibrate(prefs.vibrateMs.toLong())
+            }
+        }
+        if (prefs.sound) {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            am?.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD, 0.4f)
+        }
+    }
+
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+
+    private companion object {
+        const val MATCH_PARENT = ViewGroup.LayoutParams.MATCH_PARENT
+        const val WRAP_CONTENT = ViewGroup.LayoutParams.WRAP_CONTENT
+    }
+}
