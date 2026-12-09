@@ -168,6 +168,15 @@ bash tools/make_keystore.sh   # 生成 keystore/eta-ime.jks + 随机口令 passw
 ## 8. 已知边界
 
 - 词库是「高频词 + 单字」的精简版，没有词性/联想；想换完整 Rime 词表，按 `pinyin.txt` 的 `拼音 词1 词2 …` 格式覆盖即可
-- 简拼、双拼、九宫格、手写、语音尚未实现（`PinyinEngine.candidates` 留了扩展点）
+- 简拼已做（纯声母），双拼、九宫格、手写、语音尚未实现（`PinyinEngine.candidates` 留了扩展点）
 - 不支持 Anthropic / Gemini 原生协议；不支持多用户/工作资料
-- 虚拟显示（`--display 40`）下系统不会把输入法挂上去，所以自动化验证走的是「键盘外观预览」页（同一套 `KeyboardView`）
+- 虚拟显示下系统不会把输入法挂上去（`mBoundToMethod=false`），所以自动化验证走的是「键盘外观预览」页（同一套 `KeyboardView` / `Layouts` / `Palette` / `PinyinEngine`）；虚拟屏号会变（本机实测从 40 变成 41），用 `dumpsys display | grep mDisplayId` 现查再 `am start --display <id>`
+## 9. 变更记录
+
+### 1.0.0
+- 首个可用版本：自绘键盘 + 拼音候选（全拼/简拼）、四套配色、键盘高度可调
+- 连接 Eta 的模型 provider（从 `eta.db` 导入或侧载 `config.json`），润色 / 翻译 / 续写 / 精简 / 正式 五个动作
+- 剪贴板历史（长按「…」）、表情面板（符号页 ☺，144 个）
+- 中文态全角标点自动映射、Shift 临时打大写英文
+- 静默检查更新（GitHub Releases），找到新版本只提示、不自动装
+- 崩溃与打点日志写 `files/logs/`，不含输入内容

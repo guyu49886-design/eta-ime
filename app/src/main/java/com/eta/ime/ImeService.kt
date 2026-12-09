@@ -246,6 +246,14 @@ class ImeService : InputMethodService() {
         val ch = raw.firstOrNull() ?: return
         if (zh && !sym) {
             if (ch in 'a'..'z') {
+                // 中文模式下的 Shift = 临时打一个大写英文（打完自动复位），和 iOS/主流输入法一致
+                if (shift) {
+                    commitRaw(ic)
+                    shift = false
+                    syncKeyboard()
+                    ic.commitText(raw.uppercase(), 1)
+                    return
+                }
                 composing.append(ch)
                 ic.setComposingText(composing, 1)
                 renderCandidates()
@@ -257,7 +265,7 @@ class ImeService : InputMethodService() {
                 return
             }
             commitRaw(ic)
-            ic.commitText(raw, 1)
+            ic.commitText(fullWidth(raw), 1)
             return
         }
         var out = raw
@@ -267,6 +275,19 @@ class ImeService : InputMethodService() {
             syncKeyboard()
         }
         ic.commitText(out, 1)
+    }
+
+    /** 中文模式下半角标点自动转全角，不管当前在哪一页点标点，上屏都是中文标点 */
+    private fun fullWidth(raw: String): String {
+        val ch = raw.firstOrNull() ?: return raw
+        val mapped = when (ch) {
+            ',' -> "，"; '.' -> "。"; '?' -> "？"; '!' -> "！"
+            ':' -> "："; ';' -> "；"; '(' -> "（"; ')' -> "）"
+            '[' -> "【"; ']' -> "】"; '"' -> "“"; '\'' -> "‘"
+            '\\' -> "、"; '<' -> "《"; '>' -> "》"; '~' -> "～"
+            else -> null
+        }
+        return mapped ?: raw
     }
 
     private fun doBackspace(ic: InputConnection) {

@@ -181,6 +181,8 @@ class KeyboardPreviewActivity : Activity() {
             },
             onClose = { toggleEmoji() },
         ).also {
+            // 新建 View 默认就是 VISIBLE，必须先压成 GONE，否则第一次点表情键只会「建好又立刻藏起来」，要连点两次才出得来
+            it.visibility = android.view.View.GONE
             emojiPanel = it
             rootView.addView(
                 it,
