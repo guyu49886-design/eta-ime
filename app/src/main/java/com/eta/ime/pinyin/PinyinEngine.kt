@@ -18,6 +18,8 @@ class PinyinEngine(private val ctx: Context) {
     // LinkedHashMap 保序：词库按词频写入，前缀补全时高频词自然排前面
     private val dict = LinkedHashMap<String, MutableList<String>>()
     private val keyOrder = ArrayList<String>()
+    // 简拼索引：首字母串 -> 高频词（ni hao -> nh）
+    private val initials = HashMap<String, MutableList<String>>()
     private val userFile = File(ctx.filesDir, "user_words.txt")
 
     init {
@@ -36,6 +38,18 @@ class PinyinEngine(private val ctx: Context) {
                     if (!dict.containsKey(py)) keyOrder.add(py)
                     val list = dict.getOrPut(py) { ArrayList() }
                     parts.drop(1).forEach { w -> if (w.isNotBlank() && !list.contains(w)) list.add(w) }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            ctx.assets.open("pinyin_initials.txt").use { ins ->
+                BufferedReader(InputStreamReader(ins, Charsets.UTF_8)).forEachLine { raw ->
+                    val line = raw.trim()
+                    if (line.isEmpty() || line.startsWith("#")) return@forEachLine
+                    val parts = line.split(Regex("\\s+"))
+                    if (parts.size < 2) return@forEachLine
+                    initials[parts[0]] = parts.drop(1).toMutableList()
                 }
             }
         } catch (_: Exception) {
@@ -70,6 +84,12 @@ class PinyinEngine(private val ctx: Context) {
         val py = input.lowercase()
         if (py.isEmpty()) return emptyList()
         val out = LinkedHashSet<String>()
+        // 纯声母输入（nh / zj / wm）直接走简拼索引
+        val pureInitials = py.length >= 2 && py.none { it in "aeiou" }
+        if (pureInitials) {
+            initials[py]?.let { out.addAll(it.take(limit)) }
+            if (out.isNotEmpty()) return out.toList().take(limit)
+        }
         val exact = dict[py]
         // 1) 前两个单字（最常用）
         exact?.take(6)?.let { out.addAll(it) }

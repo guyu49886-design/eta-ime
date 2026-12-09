@@ -57,7 +57,7 @@ object Layouts {
             Key(type = KeyType.BACKSPACE, icon = R.drawable.ic_backspace, weight = 1.4f)
         ),
         listOf(
-            Key(type = KeyType.SYM, label = "?123", weight = 1.2f),
+            Key(type = KeyType.EMOJI, icon = R.drawable.ic_emoji, weight = 1.2f),
             Key(type = KeyType.LANG, label = "中/英", weight = 1.3f),
             c("，"), Key(type = KeyType.SPACE, weight = 2.6f), c("。"),
             Key(type = KeyType.AI, icon = R.drawable.ic_ai, weight = 1.2f),

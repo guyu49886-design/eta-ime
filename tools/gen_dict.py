@@ -18,6 +18,7 @@ import unicodedata
 
 ROOT = "/workspace/eta-ime"
 OUT = os.path.join(ROOT, "app/src/main/assets/pinyin.txt")
+OUT_INITIALS = os.path.join(ROOT, "app/src/main/assets/pinyin_initials.txt")
 CACHE = os.path.join(ROOT, "tools/dict-cache")
 
 JIEBA = "https://cdn.jsdelivr.net/gh/fxsjy/jieba@master/jieba/dict.txt"
@@ -86,6 +87,9 @@ def main():
 
     # 读音 -> 候选列表（按词频顺序）
     bucket = {}
+    # 首字母 -> 候选词（简拼），只收 2~4 字词
+    ibucket = {}
+    iorder = []
     order = []
     taken = 0
     MAX_WORDS = 60000
@@ -105,6 +109,15 @@ def main():
         keys = [key]
         if "v" in key:
             keys.append(key.replace("v", "u"))
+        # 简拼：每字取声母首字母，例如 nihao -> nh
+        ini = "".join(x[:1] for x in seq if x)
+        if 2 <= len(ini) <= 5 and len(w) >= 2:
+            lst = ibucket.get(ini)
+            if lst is None:
+                lst = ibucket[ini] = []
+                iorder.append(ini)
+            if w not in lst and len(lst) < 24:
+                lst.append(w)
         for k in keys:
             if not (1 <= len(k) <= 20):
                 continue
@@ -127,6 +140,13 @@ def main():
         for k in order:
             f.write(k + " " + " ".join(bucket[k]) + "\n")
     print("wrote %s  %.1f KB" % (OUT, os.path.getsize(OUT) / 1024.0))
+
+    with open(OUT_INITIALS, "w", encoding="utf-8") as f:
+        f.write("# EtaIME 简拼索引（自动生成，勿手改）：首字母 -> 高频词\n")
+        for k in iorder:
+            f.write(k + " " + " ".join(ibucket[k]) + "\n")
+    print("wrote %s  %.1f KB  keys=%d" % (
+        OUT_INITIALS, os.path.getsize(OUT_INITIALS) / 1024.0, len(iorder)))
 
 
 if __name__ == "__main__":

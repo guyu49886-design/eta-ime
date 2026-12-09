@@ -21,8 +21,10 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.GridLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.eta.ime.ai.AiAction
@@ -31,6 +33,7 @@ import com.eta.ime.crash.CrashLogger
 import com.eta.ime.data.Prefs
 import com.eta.ime.keyboard.Key
 import com.eta.ime.keyboard.KeyType
+import com.eta.ime.keyboard.EmojiPanel
 import com.eta.ime.keyboard.KeyboardView
 import com.eta.ime.keyboard.Layouts
 import com.eta.ime.keyboard.Palette
@@ -58,6 +61,7 @@ class ImeService : InputMethodService() {
     private var shift = false
 
     private var pendingResult: String? = null
+    private var emojiPanel: LinearLayout? = null
     private var lastSource = ""
     private var replaceSource = false
     private var lastIc: InputConnection? = null
@@ -125,6 +129,15 @@ class ImeService : InputMethodService() {
         }
         root.addView(
             keyboard,
+            LinearLayout.LayoutParams(MATCH_PARENT, dp(prefs.keyboardHeightDp))
+        )
+        emojiPanel = EmojiPanel(
+            this, palette,
+            onPick = { e -> feedback(); currentInputConnection?.commitText(e, 1) },
+            onClose = { toggleEmoji() },
+        ).apply { visibility = View.GONE }
+        root.addView(
+            emojiPanel,
             LinearLayout.LayoutParams(MATCH_PARENT, dp(prefs.keyboardHeightDp))
         )
 
@@ -223,7 +236,7 @@ class ImeService : InputMethodService() {
                 }
             }
             KeyType.CLIP -> showClipboard()
-            KeyType.EMOJI -> ic.commitText("🙂", 1)
+            KeyType.EMOJI -> toggleEmoji()
             KeyType.SETTINGS -> openSettings()
             KeyType.CHAR -> typeChar(ic, key.label)
         }
@@ -542,6 +555,14 @@ class ImeService : InputMethodService() {
             val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             am?.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD, 0.4f)
         }
+    }
+
+    private fun toggleEmoji() {
+        val panel = emojiPanel ?: return
+        val showing = panel.visibility == View.VISIBLE
+        panel.visibility = if (showing) View.GONE else View.VISIBLE
+        keyboard?.visibility = if (showing) View.VISIBLE else View.GONE
+        barScroll?.visibility = if (showing) View.VISIBLE else View.GONE
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()

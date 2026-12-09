@@ -13,6 +13,7 @@ import android.widget.TextView
 import com.eta.ime.R
 import com.eta.ime.ai.AiAction
 import com.eta.ime.data.Prefs
+import com.eta.ime.keyboard.EmojiPanel
 import com.eta.ime.keyboard.KeyboardView
 import com.eta.ime.keyboard.KeyType
 import com.eta.ime.keyboard.Layouts
@@ -32,6 +33,8 @@ class KeyboardPreviewActivity : Activity() {
     private lateinit var echo: TextView
     private lateinit var candRow: LinearLayout
     private lateinit var engine: PinyinEngine
+    private lateinit var rootView: LinearLayout
+    private var emojiPanel: EmojiPanel? = null
 
     private var shift = false
     private var sym = false
@@ -49,6 +52,7 @@ class KeyboardPreviewActivity : Activity() {
             setBackgroundColor(pal.bg)
             setPadding(dp(10), dp(14), dp(10), dp(8))
         }
+        rootView = root
 
         echo = TextView(this).apply {
             text = "点下面的键试试：打字会走真实词库，配色与上屏键盘完全一致"
@@ -157,6 +161,7 @@ class KeyboardPreviewActivity : Activity() {
             KeyType.ABC -> { sym = false; kv.rows = Layouts.letters }
             KeyType.LANG -> typed.append("［中/英］")
             KeyType.AI -> typed.append("［AI］")
+            KeyType.EMOJI -> toggleEmoji()
             else -> Unit
         }
         echo.text = if (typed.isEmpty() && pinyin.isEmpty()) {
@@ -164,6 +169,29 @@ class KeyboardPreviewActivity : Activity() {
         } else typed.toString() + pinyin.toString()
         echo.setTextColor(if (typed.isEmpty() && pinyin.isEmpty()) pal.textMuted else pal.text)
         renderCandidates()
+    }
+
+    private fun toggleEmoji() {
+        val panel = emojiPanel ?: EmojiPanel(
+            this, pal,
+            onPick = { e ->
+                typed.append(e)
+                echo.text = typed.toString()
+                echo.setTextColor(pal.text)
+            },
+            onClose = { toggleEmoji() },
+        ).also {
+            emojiPanel = it
+            rootView.addView(
+                it,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(prefs.keyboardHeightDp)
+                )
+            )
+        }
+        val showing = panel.visibility == android.view.View.VISIBLE
+        panel.visibility = if (showing) android.view.View.GONE else android.view.View.VISIBLE
+        kv.visibility = if (showing) android.view.View.VISIBLE else android.view.View.GONE
     }
 
     private fun commit(word: String) {
