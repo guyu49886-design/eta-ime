@@ -5,10 +5,21 @@
 - 语言：**Kotlin**（100% Kotlin，无 Java 业务代码）
 - 包名：`com.eta.ime`
 - 最低版本：Android 14（API 34），targetSdk 36
-- 体积：约 1.1 MB（不打包任何第三方 SDK，不联网除模型接口外无请求）
+- 体积：约 1.3 MB（不打包任何第三方 SDK，除模型接口外不发任何请求）
 - 签名：项目维护者私钥（见「签名」一节）
 
-![键盘](docs/screenshots/keyboard-light.png)
+| 浅色 | 深色 |
+| --- | --- |
+| ![浅色](docs/screenshots/keyboard-light.png) | ![深色](docs/screenshots/keyboard-dark.png) |
+
+| 冷调（默认） | 纯黑 |
+| --- | --- |
+| ![冷调](docs/screenshots/keyboard-cool.png) | ![纯黑](docs/screenshots/keyboard-black.png) |
+
+| 符号页（含 ☺ 入口） | 表情面板（144 个） |
+| --- | --- |
+| ![符号页](docs/screenshots/symbols-light.png) | ![表情面板](docs/screenshots/emoji-dark.png) |
+
 ![设置](docs/screenshots/settings.png)
 
 ---
