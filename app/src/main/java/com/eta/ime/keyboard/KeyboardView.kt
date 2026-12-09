@@ -78,6 +78,7 @@ class KeyboardView @JvmOverloads constructor(
                 onKey?.invoke(key, true)
                 startRepeat()
             }
+            KeyType.SYM -> onKey?.invoke(key, true)
             KeyType.CHAR -> {
                 if (key.popup != null) {
                     popupText = key.popup

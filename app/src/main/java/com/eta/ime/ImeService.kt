@@ -196,8 +196,12 @@ class ImeService : InputMethodService() {
                 showActionBar()
             }
             KeyType.SYM -> {
-                sym = true
-                syncKeyboard()
+                if (long) {
+                    showClipboard()
+                } else {
+                    sym = true
+                    syncKeyboard()
+                }
             }
             KeyType.ABC -> {
                 sym = false
