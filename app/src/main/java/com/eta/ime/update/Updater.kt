@@ -19,7 +19,7 @@ object Updater {
 
     /** 发布仓库，格式 owner/repo。发版前改成你自己的仓库；
      *  也可以在 config.json 里写 "update_repo": "你/eta-ime" 覆盖，不用重新编译。 */
-    const val REPO = "etaimelab/eta-ime"
+    const val REPO = "guyu49886-design/eta-ime"
 
     data class Release(
         val tag: String,

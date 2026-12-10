@@ -2,8 +2,8 @@
 # 把本地仓库推到 GitHub，并（可选）发一个 Release 供应用内更新检查读取。
 #
 # 用法：
-#   GH_TOKEN=github_pat_xxx bash tools/push-github.sh            # 仓库名默认 eta-ime
-#   GH_TOKEN=github_pat_xxx bash tools/push-github.sh eta输入法    # 自定仓库名
+#   GH_TOKEN=github_pat_xxx bash tools/push-github.sh              # 仓库名默认 eta-ime
+#   GH_TOKEN=github_pat_xxx bash tools/push-github.sh eta输入法      # 自定仓库名
 #   GH_TOKEN=github_pat_xxx bash tools/push-github.sh eta-ime 1.0.0  # 顺带发 v1.0.0 Release 并传 APK
 #
 # Token 只需要 repo 权限（classic: repo；fine-grained: Contents + Administration: read/write）。
@@ -11,11 +11,11 @@
 # 对非 ASCII 路径兼容性不稳，所以默认用 eta-ime 作为 slug，展示名仍写「Eta 输入法」。
 set -euo pipefail
 
-TOKEN="${GH_TOKEN:-${1:-}}"
-NAME="${2:-eta-ime}"
-RELEASE_TAG="${3:-}"
+TOKEN="${GH_TOKEN:-}"
+NAME="${1:-eta-ime}"
+RELEASE_TAG="${2:-}"
 if [ -z "$TOKEN" ]; then
-    echo "缺少 token：GH_TOKEN=xxx bash tools/push-github.sh" >&2
+    echo "缺少 token：GH_TOKEN=xxx bash tools/push-github.sh [仓库名] [Release tag]" >&2
     exit 1
 fi
 
@@ -38,8 +38,9 @@ grep -q '"full_name"' /tmp/gh_create.json || cat /tmp/gh_create.json
 echo "==> 3/4 推送 main"
 git branch -M main
 git remote remove origin 2>/dev/null || true
-git remote add origin "https://x-access-token:$TOKEN@github.com/$LOGIN/$NAME.git"
-git push -u origin main
+# 远端只写不带 token 的地址，避免凭据被固化进 .git/config
+git remote add origin "https://github.com/$LOGIN/$NAME.git"
+git push "https://x-access-token:$TOKEN@github.com/$LOGIN/$NAME.git" main:main
 
 echo "==> 4/4 Release"
 if [ -n "$RELEASE_TAG" ]; then
