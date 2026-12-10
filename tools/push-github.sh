@@ -44,10 +44,18 @@ git push "https://x-access-token:$TOKEN@github.com/$LOGIN/$NAME.git" main:main
 
 echo "==> 4/4 Release"
 if [ -n "$RELEASE_TAG" ]; then
-    APK="$(ls -1 build/EtaIME-*-release.apk 2>/dev/null | head -1 || true)"
+    # 取最新构建的 APK：目录里可能还留着旧版本，按修改时间倒序拿第一个
+    APK="$(ls -1t build/EtaIME-*-release.apk 2>/dev/null | head -1 || true)"
     [ -n "$APK" ] || { echo "没找到 build/EtaIME-*-release.apk，先跑 ./build-local.sh release" >&2; exit 1; }
+    # 发版说明：docs/release-notes-<tag>.md 存在就整篇带上，否则用一句兜底文案
+    NOTES_FILE="docs/release-notes-$RELEASE_TAG.md"
+    if [ -f "$NOTES_FILE" ]; then
+        BODY_JSON="$(python3 -c 'import json,sys;print(json.dumps(open(sys.argv[1],encoding="utf-8").read(),ensure_ascii=False))' "$NOTES_FILE")"
+    else
+        BODY_JSON="\"Eta 输入法 $RELEASE_TAG\""
+    fi
     curl -sS "${AUTH[@]}" -X POST "$API/repos/$LOGIN/$NAME/releases" \
-        -d "{\"tag_name\":\"$RELEASE_TAG\",\"name\":\"Eta 输入法 $RELEASE_TAG\",\"body\":\"首个公开发布。\"}" \
+        -d "{\"tag_name\":\"$RELEASE_TAG\",\"name\":\"Eta 输入法 $RELEASE_TAG\",\"body\":$BODY_JSON}" \
         -o /tmp/gh_rel.json
     UP="$(sed -n 's#.*"upload_url": *"\([^"{]*\).*#\1#p' /tmp/gh_rel.json | head -1)"
     [ -n "$UP" ] || { cat /tmp/gh_rel.json; exit 1; }
