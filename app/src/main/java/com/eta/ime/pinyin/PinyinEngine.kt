@@ -24,6 +24,9 @@ class PinyinEngine(private val ctx: Context) {
     private val keyOrder = ArrayList<String>()
     /** 读音 -> 词频排名（就是写入顺序），前缀补全时据此排序，避免遍历全表 */
     private val rank = HashMap<String, Int>()
+    /** 用户选过的词，最近一次在前；候选排序时把这些词整体提到最前（这就是「越打越顺手」） */
+    private val userOrder = ArrayList<String>()
+    private var userIndex: HashMap<String, Int>? = null
     /** 排好序的键表，前缀补全用二分定位，别每敲一个键都扫 6 万条 */
     private var sortedKeys: List<String> = emptyList()
     private var sortedDirty = true
@@ -113,11 +116,31 @@ class PinyinEngine(private val ctx: Context) {
                     if (p.size >= 2) {
                         if (!dict.containsKey(p[0])) keyOrder.add(p[0])
                         dict.getOrPut(p[0]) { ArrayList() }.add(0, p[1])
+                        userOrder.remove(p[1])
+                        userOrder.add(0, p[1])
                     }
                 }
             }
         } catch (_: Exception) {
         }
+    }
+
+    /**
+     * 把「按键码 + 上屏词」记进用户词库。
+     * 双拼的按键码不是拼音（小鹤 `i` 可能是 ch/zh/i…），必须先还原成候选来源的全拼音节再记，
+     * 否则下次同一个码去查词库永远查不到——这就是「打字不记住」的根因之一。
+     */
+    fun learnByCode(code: String, scheme: String, word: String) {
+        if (code.isBlank() || word.isBlank()) return
+        val alts = if (Schemes.isShuangpin(scheme)) {
+            Schemes.ensureLoaded(ctx)
+            Schemes.decode(scheme, code)
+        } else {
+            listOf(code)
+        }
+        if (alts.isEmpty()) return
+        // 单键码会展开出十几条音节，只记前几条：既保证下次同码能命中，又不会把词库写脏
+        alts.take(4).forEach { py -> if (py.isNotBlank()) learn(py, word.lowercase()) }
     }
 
     /** 用户选过的词提到最前，并记住拼音映射（下次能直接打出来） */
@@ -130,8 +153,13 @@ class PinyinEngine(private val ctx: Context) {
             sortedDirty = true
         }
         val list = dict.getOrPut(pinyin) { ArrayList() }
+        if (list.firstOrNull() == word) return   // 已经在最前，不必重复写盘
         list.remove(word)
         list.add(0, word)
+        userOrder.remove(word)
+        userOrder.add(0, word)
+        if (userOrder.size > 5000) userOrder.removeAt(userOrder.size - 1)
+        userIndex = null
         try {
             userFile.appendText("$pinyin $word\n")
         } catch (_: Exception) {
@@ -172,10 +200,25 @@ class PinyinEngine(private val ctx: Context) {
         awaitReady()
         val ck = "$scheme|$limit|$py"
         if (ck == memoKey) return memoVal
-        val res = compute(py, limit, scheme)
+        val raw = compute(py, limit, scheme)
+        val res = promoteLearned(raw, limit)
         memoKey = ck
         memoVal = res
         return res
+    }
+
+    /** 把用户选过的词在这个候选集合里整体提到最前，其余保持原顺序（不改词库本身的词频） */
+    private fun promoteLearned(list: List<String>, limit: Int): List<String> {
+        if (list.isEmpty() || userOrder.isEmpty()) return list
+        val idx = userIndex ?: HashMap<String, Int>(userOrder.size).also { m ->
+            userOrder.forEachIndexed { i, w -> if (!m.containsKey(w)) m[w] = i }
+            userIndex = m
+        }
+        val learned = list.filter { idx.containsKey(it) }.sortedBy { idx[it] ?: Int.MAX_VALUE }
+        if (learned.isEmpty()) return list
+        val learnedSet = HashSet(learned)
+        val rest = list.filter { !learnedSet.contains(it) }
+        return (learned + rest).take(limit)
     }
 
     private fun compute(py: String, limit: Int, scheme: String): List<String> {

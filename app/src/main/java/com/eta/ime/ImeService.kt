@@ -362,11 +362,7 @@ class ImeService : InputMethodService() {
     private fun learnFromCode(word: String) {
         val code = composing.toString()
         if (code.isEmpty() || word.isEmpty()) return
-        val py = if (Schemes.isShuangpin(scheme)) {
-            Schemes.ensureLoaded(this)
-            Schemes.decode(scheme, code).firstOrNull() ?: code
-        } else code
-        pinyin.learn(py, word)
+        pinyin.learnByCode(code, scheme, word)
     }
 
     // ---------------- 顶栏 ----------------

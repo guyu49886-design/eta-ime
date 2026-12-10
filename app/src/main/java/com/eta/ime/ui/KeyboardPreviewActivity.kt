@@ -216,7 +216,7 @@ class KeyboardPreviewActivity : Activity() {
 
     private fun commit(word: String) {
         typed.append(word)
-        engine.learn(pinyin.toString(), word)
+        engine.learnByCode(pinyin.toString(), scheme, word)
         pinyin.setLength(0)
     }
 

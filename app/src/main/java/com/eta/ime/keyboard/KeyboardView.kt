@@ -63,12 +63,14 @@ class KeyboardView @JvmOverloads constructor(
     private var popupText: String? = null
 
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val typeNormal = Typeface.create("sans-serif", Typeface.NORMAL)
+    private val typeMedium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        typeface = typeNormal
     }
     private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.RIGHT
+        textAlign = Paint.Align.CENTER
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -114,7 +116,7 @@ class KeyboardView @JvmOverloads constructor(
     init {
         density = resources.displayMetrics.density
         gap = 5f * density
-        radius = 11f * density
+        radius = 9.5f * density
         isClickable = true
     }
 
@@ -218,6 +220,7 @@ class KeyboardView @JvmOverloads constructor(
                     }
                     else -> {
                         textPaint.color = if (key.type == KeyType.AI) palette.accent else palette.text
+                        textPaint.typeface = if (key.type == KeyType.CHAR) typeMedium else typeNormal
                         textPaint.textSize = dp(
                             when {
                                 key.label.length > 2 -> 12f
@@ -234,9 +237,10 @@ class KeyboardView @JvmOverloads constructor(
                 }
                 if (isChar) {
                     val hint = hints[key.label]
-                    if (!hint.isNullOrEmpty()) {
+                    // 提示与键名相同（如 a→a、e→e）或过长时不再重复标，避免键面变脏
+                    if (!hint.isNullOrEmpty() && !hint.equals(key.label, true) && hint.length <= 3) {
                         hintPaint.color = palette.hint
-                        var size = dp(10f)
+                        var size = dp(9f)
                         hintPaint.textSize = size
                         val maxW = r.width() - dp(13f)
                         var w = hintPaint.measureText(hint)
@@ -245,7 +249,7 @@ class KeyboardView @JvmOverloads constructor(
                             hintPaint.textSize = size
                             w = hintPaint.measureText(hint)
                         }
-                        canvas.drawText(hint, r.right - dp(6.5f), r.bottom - dp(6f), hintPaint)
+                        canvas.drawText(hint, r.centerX(), r.bottom - dp(5.5f), hintPaint)
                     }
                 }
             }

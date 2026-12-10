@@ -10,21 +10,11 @@
 
 ![应用图标](docs/icon-preview.png)
 
-| 浅色 | 深色 |
-| --- | --- |
-| ![浅色](docs/screenshots/keyboard-light.png) | ![深色](docs/screenshots/keyboard-dark.png) |
+![晴空蓝（默认）](docs/screenshots/keyboard-cool.png)
 
-| 晴空蓝（默认） | 纯黑 |
-| --- | --- |
-| ![晴空蓝](docs/screenshots/keyboard-cool.png) | ![纯黑](docs/screenshots/keyboard-black.png) |
+![打一个 i：候选 12 个，首候选实心胶囊；键帽底部是韵母提示](docs/screenshots/keyboard-candidates.png)
 
-| 符号页（含 ☺ 入口） | 表情面板（144 个） |
-| --- | --- |
-| ![符号页](docs/screenshots/symbols-light.png) | ![表情面板](docs/screenshots/emoji-dark.png) |
-
-![设置](docs/screenshots/settings.png)
-
-> 键盘截图拍的是 v1.0.0 的键帽；v1.2.0 已重做键帽投影、底板渐变、候选胶囊并新增「暖沙」主题与双拼键位提示（见下）。
+> 以上截图取自 v1.2.0 实机渲染（晴空蓝主题、小鹤双拼）。`docs/screenshots/` 里只保留当前版本外观，旧的 1.0.0 截图已删除。
 
 ---
 
@@ -43,7 +33,7 @@
 | 交给 Eta | `在 Eta 里继续`：把当前文本 `ACTION_SEND` 给 Eta 主界面继续处理 |
 | 剪贴板 | 键盘顶栏读取最近剪贴板，一键上屏（Android 13+ 系统气泡提示由系统控制） |
 | 手感 | 按键震动 / 按键音 / 键盘高度（220–340dp）/ **五套主题**（晴空蓝、清透白、暖沙、深灰、纯黑）+ 键帽投影、描边与底板渐变 |
-| 双拼键位提示 | 键帽右下角标出该键的韵母（如小鹤 `k`=ing、`m`=ian），字号随键宽自适应；仅中文 + 双拼时显示，设置里可关 |
+| 双拼键位提示 | 键帽底部标出该键的韵母（如小鹤 `k`=ing、`m`=ian），与键名相同的自动不显示；仅中文 + 双拼时生效，设置里可关 |
 | 崩溃日志 | 本地落盘（`files/crash/`），设置页可查看/导出，**不自动上传** |
 | 更新 | 启动后静默检查 GitHub Releases，只在设置页提示；点「下载」→ 系统安装器二次确认才装 |
 | 自检 | 设置页内置「键盘外观预览」「键盘自测」，无需真实输入框也能看效果 |

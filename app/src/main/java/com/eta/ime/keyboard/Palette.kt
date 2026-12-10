@@ -19,9 +19,9 @@ data class Palette(
     val dark: Boolean,
 ) {
     /** 键帽描边：深色主题几乎不可见，浅色主题给一点点边界感 */
-    val keyStroke: Int get() = if (dark) 0x14FFFFFF else 0x0F101828
+    val keyStroke: Int get() = if (dark) 0x14FFFFFF else 0x14101828
     /** 双拼键位提示色 */
-    val hint: Int get() = if (dark) 0x66FFFFFF else 0x55101828
+    val hint: Int get() = if (dark) 0x70FFFFFF else 0x7A101828
     /** 键盘底色到键帽之间的过渡层（候选栏、动作栏底板） */
     val bar: Int get() = bg
 }
@@ -32,10 +32,10 @@ object Themes {
     val COOL = Palette(
         id = "cool",
         label = "晴空蓝",
-        bg = 0xFFEDF0F6.toInt(),
+        bg = 0xFFE9EDF5.toInt(),
         key = 0xFFFFFFFF.toInt(),
-        keyFunc = 0xFFE3E8F1.toInt(),
-        keyPressed = 0xFFCBD5E6.toInt(),
+        keyFunc = 0xFFDEE4EF.toInt(),
+        keyPressed = 0xFFC7D2E4.toInt(),
         text = 0xFF141821.toInt(),
         textMuted = 0xFF5B6472.toInt(),
         accent = 0xFF2F6BFF.toInt(),
