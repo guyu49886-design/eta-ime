@@ -14,6 +14,7 @@ class Personal(@Suppress("UNUSED_PARAMETER") ctx: Context) {
         val c = code.lowercase()
         val m = codes.getOrPut(c) { HashMap() }
         m[word] = (m[word] ?: 0) + 1
+        picks.getOrPut(c) { HashMap() }[word] = System.currentTimeMillis()
         rev++
     }
 
@@ -21,17 +22,26 @@ class Personal(@Suppress("UNUSED_PARAMETER") ctx: Context) {
 
     fun boost(code: String, word: String): Int = codes[code.lowercase()]?.get(word) ?: 0
 
+    /** 与生产版同口径：最近选中时间降序 → 次数降序 → 词序 */
     fun topFor(code: String, limit: Int): List<String> {
-        val m = codes[code.lowercase()] ?: return emptyList()
+        val k = code.lowercase()
+        val m = codes[k] ?: return emptyList()
+        val p = picks[k]
         return m.entries
-            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
-            .take(limit).map { it.key }
+            .map { Triple(it.key, it.value, p?.get(it.key) ?: 0L) }
+            .sortedWith(
+                compareByDescending<Triple<String, Int, Long>> { it.third }
+                    .thenByDescending { it.second }
+                    .thenBy { it.first }
+            )
+            .take(limit).map { it.first }
     }
 
     fun warmup() {}
 
     companion object {
         val codes = HashMap<String, HashMap<String, Int>>()
+        val picks = HashMap<String, HashMap<String, Long>>()
         var rev = 0
     }
 }

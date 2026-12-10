@@ -1,4 +1,4 @@
-# 交接文档 · Eta 输入法（1.5.0 收尾）
+# 交接文档 · Eta 输入法（1.5.2 收尾）
 
 > 写于 2026-12-10 18:5x（设备本地时间），交接给「下一个窗口」的 AI 或本人。
 > 读这一份就能接着干，不需要回溯聊天记录。
@@ -9,12 +9,11 @@
 
 ## 0. 一句话现状
 
-1.5.0 已编译并装到设备（`com.eta.ime`，versionCode 6 / versionName 1.5.0，APK 2,984,246 B），**已 commit（f5ece61）、未发版、未推 GitHub**。
-1.5.0 相对 1.4.0 的增量：剪贴板/常用语/功能宫格三个**独立面板**（铺满键盘区，与候选栏彻底分开）、小布（oplus）外观方案、深色模式贯通到 IME 本体、
-设置页 4 处 `addView` 嵌套崩溃修复、tools/data 进 .gitignore。
-已真机验收：设置页四个 tab（主页/功能/美化/设置）与其下全部子页可开可返回，无崩溃；主题页、个性化记忆页、插件页、Skill 页（含命中测试「周报」→写作助手）、记忆页均正常；深色主题在设置页生效。
-引擎回归（jvm-cand）：16 个验收码首屏全对，`bzd`→不知道 4ms，选词置顶 pinned=true，双拼 nihc→你好。
-**仍没验的两条**：① 真实输入框里敲 `bzd`（需把本输入法设为默认，当前默认被系统回退成微信输入法）；② 三个面板在真实键盘上点开。
+1.5.2 已编译并装到设备（`com.eta.ime`，versionCode 8 / versionName 1.5.2，APK 4,553,014 B），**未 commit、未发版、未推 GitHub**。
+1.5.2 的核心是**整库替换**：内置词库从「微信输入法解出来的 4.00MB 库」换成**白霜拼音（gaboolic/rime-frost）重统计库**——`assets/pinyin.txt` 6.51MB / 274,486 键 / 352,458 词条，仍在用户定的 10MB 上限内。
+真机已验证（默认输入法已生效，IME 窗口 package=com.eta.ime）：`bzd`→不知道（首位）、`lv`→率/绿（ü 双写生效）、`lu`→路、选「陆」后再敲 `lu`→「陆」置顶。
+已知代价：进程 PSS 113.3MB（旧库基线 52.9MB），Java Heap Alloc 48MB；设备总 RAM 15.4GB、Free 6.3GB，暂无 OOM 风险，但换小内存机要重估。
+**仍没做的**：1.5.2 未提交；全量 bug 检测（按钮/记忆/字库异常/异常路径）尚未跑第二轮；候选栏按小布（`#d9000000` 字色 + 白底圆角 6dp 首项）仍未落地。
 
 ---
 
@@ -116,6 +115,13 @@
 - `ImeService.learnFromCode():448` 加防御：**没选词直接把按键串上屏（word == code 或同长纯 ASCII）时不再记成词** —— 否则那个码以后永远只能出这串拼音。同时清掉了 `personal.json` 里被测试污染的 `gungg/gungao/buhda/buida` 与 `bzd` 的旧记录（原文件备份在 `/data/local/tmp/eta/personal.bak.json`）。
 
 ---
+
+### 3.4 词库整体替换：白霜拼音 ✅ 已装机实测
+- 旧库：微信输入法解出，`assets/pinyin.txt` 4,003,069 B / 164,973 键 / 235,892 词。新库：白霜（`gaboolic/rime-frost` 的 base + ext + 8105 + others）重统计，6,822,999 B / **274,486 键 / 352,458 词**，多候选键 36,451。
+- 生成脚本 `tools/merge_frost.py`：`KEY_MIN=15` / `CAP=16` / `EXT_MIN=20` / `MAX_WORD_LEN=12`，另做 ü 双写。
+- JVM 桩（`tools/jvm-cand/run.sh`）在**新库**上跑 16 码：`bzd`→不知道 / `nh`→你会 / `wsm`→为什么 / `zmy`→怎么样 / `hd`→很多 / `ms`→模式 / `ky`→可以 / `xx`→学习 / `mwt`→没问题 / `qs`→其实 / `hh`→还会 / `nn`→那你 / `nzd`→能做到 / `zm`→怎么 / `bhys`→不好意思 / `xkl`→辛苦了；加载 1155ms，单次查询 ≤5ms；`MEM` 三连（置顶/回退/恢复）全绿。
+- 真机：`bzd`→不知道（首位，见截图）、`lv`→率/绿、`lu`→路、选「陆」后再敲 `lu`→陆置顶。
+- 行为变化：新库权重更偏长词，`nh` 首位成「你会」而非「你好」，`zmy` 首位「怎么样」。这是白霜统计口径决定的，非缺陷。
 
 ## 4. 代码地图（只列会改到的）
 
@@ -219,17 +225,23 @@ python3 tools/sim_cand.py --batch               # 纯 Python 复刻，秒回
 | `pm install` 用普通 shell 看不到包 | 一律 `nsenter -t 1 -m -- pm …` |
 | 构建产物大小三次一模一样，怀疑没重编 | 验证法：往源码塞一行必然编译失败的代码（如 `private val __probe: Int = "oops"`），构建若报错就说明真的在编当前源码；验完 `cp` 回去重编 |
 | Eta 的 Shell 读不到 `/data/data/com.eta.ime` | 必须 `nsenter -t 1 -m -- cat …` |
+| `ime set com.eta.ime/.ImeService` 返回成功，但键盘还是上一个输入法（本机是被小米输入法 `com.xiaomi.type` 占着） | 先 `am force-stop com.xiaomi.type`（必要时连同当前 IME 一起 `force-stop com.eta.ime`），再 `ime set`，然后 `dumpsys window windows \| grep -A3 "u0 InputMethod}"` 确认 `package=com.eta.ime`；只看 `settings get secure default_input_method` 会误判 |
+| 无障碍 `tap` 在 IME 窗口上经常不生效（`screen_changed=false`，focus 报 systemui，甚至跳到别的 app） | 改用 root `input tap X Y`（真实屏幕像素）。1200×2670、键区 y=1777–2670 时实测：Q 行 y≈2144、A 行 y≈2260、Z 行 y≈2427、底行 y≈2594；A 行键中心 x≈71+126.5i，Z 行 x≈68.5+127.5i |
+| 想清空输入框重测候选 | `type_text(index=EditText, text="")` 必须**紧接在一次 `observe_screen` 之后**，否则报 `STALE_WINDOW` / `IDENTITY_CHANGED` |
 
 ---
 
 ## 9. 关键数据快照
 
-- APK：`build/EtaIME-1.5.0-release.apk`，2,984,246 B；versionCode 6 / versionName 1.5.0（1.4.0 的 2,971,958 B 已作废）
+- APK：`build/EtaIME-1.5.2-release.apk`，4,553,014 B；versionCode 8 / versionName 1.5.2（1.5.1 的 2,988,342 B 已作废）
 - 签名：DN `CN=EtaIME (personal build), OU=Personal, O=etaimelab, C=CN`；证书 SHA-256 `a323884958a375c6f8ffcb97b02c5914298811f17395a84e677cb1ce10813b29`
-- 词库：`assets/pinyin.txt` 4,003,069 B / 164,973 键 / 235,892 条；`assets/shuangpin.txt` 33,133 B / 2,580 行
-- 性能：词库加载 449ms（后台线程），首屏候选 0–3ms
-- 设备状态：默认输入法仍是微信输入法 `com.tencent.wetype`，Eta 保持已启用但**未设为默认**（所以上面的「真机链路」未验）
-- Git：仓库在 `/workspace/eta-ime`，HEAD = `f5ece61 feat(v1.5.0)…`；46 项改动已全部提交，工作区干净。`tools/data/`（含 3.1MB `wetype_words.txt`）已加入 .gitignore —— 它是 `gen_dict2.py` 的构建期输入，可由 `tools/extract_wetype.py` 从微信 APK 重新抽取
+- 词库：`assets/pinyin.txt` 6,822,999 B / 274,486 键 / 352,458 词条；`assets/shuangpin.txt` 33,133 B / 2,580 行
+- 词库来源：白霜拼音 `gaboolic/rime-frost`（base 9.9MB + ext 7.7MB + 8105 + others + corrections），源文件在 `tools/data/rime-frost/`（gitignore）
+- 词库生成：`tools/merge_frost.py`，常量 `KEY_MIN=15`（整键最高权重低于此值丢弃）/ `CAP=16`（每键上限）/ `EXT_MIN=20`（ext 单词下限）/ `MAX_WORD_LEN=12`；另做 ü 双写（`lv/nv` → 同时写 `lu/nu` 键），产生 4,895 个 (键,词) 组合
+- 性能：JVM 桩加载 1,155ms（initials 533ms，旧库 757ms）；真机首屏候选 0–5ms
+- 内存（真机 `dumpsys meminfo com.eta.ime`）：TOTAL PSS 113,312 KB / Dalvik Heap Alloc 48,248 KB / Heap Size 146,552 KB（旧库 23.6 万词条时 52.9MB / 17.4MB）
+- 设备状态：默认输入法 = `com.eta.ime/.ImeService`，`dumpsys window windows` 的 InputMethod 窗口 package 已是 `com.eta.ime`（键区 y=1777–2670）
+- Git：仓库 `/workspace/eta-ime`，1.5.2 改动**尚未提交**；`tools/data/` 已进 .gitignore
 
 ---
 
@@ -240,16 +252,18 @@ python3 tools/sim_cand.py --batch               # 纯 Python 复刻，秒回
 3. **布局自定义用「权重 + 归一化」而不是绝对坐标**：换屏幕宽度/换字号都不会崩，且未提到的键能补回原位。
 4. **Skill 命中在发送前做（后台线程），不在面板里做**：面板只负责选动作，拼 prompt 放后台，避免主线程读盘。
 5. **示例 Skill 升级只升级「没被用户改过」的文件**：逐字比对 legacy 常量，用户改过的一个字节都不动。
+6. **词库改搬白霜（rime-frost），不再搬微信**：微信的词与规则核心在 35.7MB 的 `libwxhld.so` + 自研容器里（`bwcn.bin` 变列宽记录、`lmcn.bin` 分块非明文、`cell_dict.n7k.zh` 纯 md5），JNI 直连会带进双引擎冲突与体积翻倍；白霜是公开语料重统计的简体词库，可离线生成、体积可控。已实测微信独有短词 101,216 个多为地名碎片/口语残片（`盛水湾`/`来宏村`/`奶爹`/`西大坝`），故不并入。
+7. **ü 双写而不是改拼音口径**：白霜只有 `lv/nv`，微信原库只有 `lu/nu`（ü 全写 u）。为两种打法都能出「绿」，生成时同时写 `lv/nv` 与 `lu/nu` 键（4,895 个 (键,词) 组合，体积增加可忽略）。
 
 ---
 
 ## 11. 交接卡（五行版）
 
 ```
-## 交接 ｜ Eta 输入法 1.5.0 收尾 ｜ 2026-12-10 20:5x
-目标：三条增量（独立面板 / 小布外观 / 深色贯通）+ 全量 bug 检测，做到「能直接日常用」
-已完成（证据）：build/EtaIME-1.5.0-release.apk 2,984,246 B 装机成功（versionCode 6）；commit f5ece61 干净；设置页四 tab 与全部子页真机零崩溃；Skill 命中测试「周报」→写作助手；jvm-cand 16 码全对、bzd→不知道 4ms、置顶 pinned=true；字库体检 164,973 键 / 235,892 词条 / 0 非字母键
-未决：默认输入法被系统回退成微信输入法（ime set 成功过但被改回，原因待查）；真实输入框敲 bzd 未验；三面板未在真实键盘点开；键盘本体深色未目检；回车不发 performEditorAction；九宫格/手写是空按钮
-下一步（第一条命令）：settings put secure default_input_method com.eta.ime/.ImeService，然后立刻 dumpsys input_method | grep mCurMethodId 确认切换是否被系统改写；若被改写，查 ColorOS SecurityInputMethodSwitcher 与「输入法安全键盘」开关
-验收标准：bzd 首位「不知道」；选别的词后再敲 bzd 该词置顶；键盘顶栏 8 键与四行布局与参考图一致；剪贴板/常用语/功能宫格三个面板能在真实键盘点开并可用；深色下键盘与三面板不发白
+## 交接 ｜ Eta 输入法 1.5.2 收尾 ｜ 2026-12-10 22:1x
+目标：词库换白霜并控制 ≤10MB，装机验证可用；随后做全量 bug 检测
+已完成（证据）：build/EtaIME-1.5.2-release.apk 4,553,014 B / versionCode 8 装机 Success；真机 bzd→不知道（首位）、lv→率/绿、lu→路、选「陆」后再敲 lu→置顶；jvm-cand 16 码首屏全对（加载 1155ms）；词库 274,486 键 / 352,458 词 / 6.51MB；IME 窗口已确认是 com.eta.ime
+未决：PSS 113MB / Java heap 48MB 待优化（扁平化键表可砍一半）；1.5.2 未提交；九宫格仍空；下滑 undo 多 app 无响应；personal.json 两条裸串残留（"gungg""wcaim"）
+下一步：git add -A && git commit -m "feat(v1.5.2): 词库整体替换为白霜拼音"；然后跑全量检测清单（每个按钮点一遍 / 记忆置顶 / 字库抽样 20 码 / 断网与空输入等异常路径）
+验收标准：任意常用码候选无乱码无空格键；连续输入 5 分钟 PSS 不再爬升；切走再切回 Eta 不崩；三面板（剪贴板/常用语/宫格）在真实键盘可开可用
 ```

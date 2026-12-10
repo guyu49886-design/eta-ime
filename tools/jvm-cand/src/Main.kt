@@ -55,4 +55,19 @@ fun main(args: Array<String>) {
     p.onPick("nihc", "女孩")
     val sp = eng.candidates("nihc", 6, "flypy")
     println("MEM flypy nihc=$sp pinned=${sp.firstOrNull() == "女孩"}")
+
+    // 回归：高频码下「刚选过的新词」必须置顶。
+    // 真机复现过的场景：bzd 下「不知道」累计 5 次，用户选了一次「部长的」，
+    // 旧 topFor 按累计次数排（5 > 1），新词永远排在第二位。
+    repeat(5) { p.onPick("bzd", "不知道") }
+    Thread.sleep(5)
+    p.onPick("bzd", "部长的")
+    val bzd = eng.candidates("bzd", 12)
+    println("MEM bzd highfreq=$bzd")
+    println("MEM bzd pinned_new=${bzd.firstOrNull() == "部长的"}")
+
+    // 反向：再选回「不知道」，它也应该立刻回到第一位（recency 是双向的）
+    Thread.sleep(5)
+    p.onPick("bzd", "不知道")
+    println("MEM bzd back=${eng.candidates("bzd", 12).firstOrNull()}")
 }

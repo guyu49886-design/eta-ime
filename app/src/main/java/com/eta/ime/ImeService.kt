@@ -371,7 +371,8 @@ class ImeService : InputMethodService() {
             KeyType.BACKSPACE -> doBackspace(ic)
             KeyType.ENTER -> {
                 commitRaw(ic)
-                sendKey(ic, KeyEvent.KEYCODE_ENTER)
+                val act = editorActionOf()
+                if (act != 0) ic.performEditorAction(act) else sendKey(ic, KeyEvent.KEYCODE_ENTER)
             }
             KeyType.SPACE -> {
                 if (long) {
@@ -461,6 +462,30 @@ class ImeService : InputMethodService() {
         val t = System.currentTimeMillis()
         ic.sendKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0))
         ic.sendKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, code, 0))
+    }
+
+    /**
+     * 当前输入框的「回车」到底该干什么。
+     *
+     * 返回 0 = 换行（发 KEYCODE_ENTER）；
+     * 返回 >0 = 输入框声明的 imeOptions 动作（搜索 / 发送 / 完成 / 下一项），走 performEditorAction。
+     *
+     * 为什么必须这么分：微信、搜索框这类输入框只认 performEditorAction，
+     * 只发 KEYCODE_ENTER 会出现「键上写着发送、按下去什么都不发生」。
+     * 判定顺序与 KeyboardView.enterActionLabel() 完全一致，避免标签与行为错位。
+     */
+    private fun editorActionOf(): Int {
+        val info = currentInputEditorInfo ?: return 0
+        val opts = info.imeOptions
+        if (opts and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0) return 0
+        val cls = info.inputType and InputType.TYPE_MASK_CLASS
+        if (cls == InputType.TYPE_CLASS_TEXT &&
+            (info.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
+        ) return 0
+        return when (val a = opts and EditorInfo.IME_MASK_ACTION) {
+            EditorInfo.IME_ACTION_NONE, EditorInfo.IME_ACTION_UNSPECIFIED -> 0
+            else -> a
+        }
     }
 
     private fun commitCandidate(ic: InputConnection, text: String) {
@@ -669,7 +694,13 @@ class ImeService : InputMethodService() {
             "clip" -> showClipboard()
             "phrase" -> showPhrases()
             "ai" -> showEta(Stage.MENU)
-            else -> openSettings()
+            // 下面四项都要落在设置页的具体 tab 上：统一丢到首页会让用户自己再找一遍，
+            // 点了「外观」直接进美化、点了「Root 工具」直接进设置，才算真的「点得通」。
+            "layout" -> openSettings(2)
+            "look" -> openSettings(2)
+            "root" -> openSettings(3)
+            "settings" -> openSettings(0)
+            else -> openSettings(0)
         }
     }
 
@@ -1273,11 +1304,12 @@ class ImeService : InputMethodService() {
         }
     }
 
-    private fun openSettings() {
+    private fun openSettings(tab: Int = 0) {
         try {
             startActivity(
                 Intent(this, SettingsActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra("tab", tab)
             )
         } catch (_: Exception) {
         }

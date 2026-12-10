@@ -741,17 +741,18 @@ class KeyboardView @JvmOverloads constructor(
                 canvas.drawPath(iconPath, barIconPaint)
             }
             3 -> {
-                // 手写：笔身 + 纸面横线
-                iconPath.moveTo(4.6f, 19.4f)
-                iconPath.lineTo(6.2f, 14.2f)
-                iconPath.lineTo(14.6f, 5.8f)
-                iconPath.lineTo(18.2f, 9.4f)
-                iconPath.lineTo(9.8f, 17.8f)
-                iconPath.close()
+                // 提示词（原「手写」笔形已废弃：本机没有手写引擎，图标画成笔却弹提示词面板，
+                // 用户点下去只会觉得"点了笔怎么出来一堆文字"。改成文档 + 三条文本行，
+                // 和它实际打开的「提示词库」对得上。
+                iconPath.addRoundRect(RectF(4.0f, 2.8f, 20.0f, 21.2f), 3.0f, 3.0f, Path.Direction.CW)
                 canvas.drawPath(iconPath, barIconPaint)
                 iconPath.reset()
-                iconPath.moveTo(5.0f, 21.6f)
-                iconPath.lineTo(19.4f, 21.6f)
+                iconPath.moveTo(7.6f, 8.4f)
+                iconPath.lineTo(16.4f, 8.4f)
+                iconPath.moveTo(7.6f, 12.4f)
+                iconPath.lineTo(16.4f, 12.4f)
+                iconPath.moveTo(7.6f, 16.4f)
+                iconPath.lineTo(13.0f, 16.4f)
                 canvas.drawPath(iconPath, barIconPaint)
             }
             4 -> {
@@ -821,7 +822,7 @@ class KeyboardView @JvmOverloads constructor(
 
     /**
      * 8 个按钮的去向：
-     * 0 MI品牌 → ETA 面板；1 九宫格 → 中/英切换；2 表情 → 表情面板；3 手写 → AI 面板（无手写引擎）；
+     * 0 Eta 徽标 → AI 面板；1 九宫格 → 中/英切换；2 表情 → 表情面板；3 文档 → 提示词库；
      * 4 立方体 → 设置；5 叠层 → 剪贴板（长按常用语）；6 纸飞机 → 发送；7 向下 → 收起键盘。
      */
     private fun fireBar(index: Int, long: Boolean) {

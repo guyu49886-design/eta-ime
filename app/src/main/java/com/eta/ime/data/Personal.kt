@@ -78,6 +78,15 @@ class Personal(ctx: Context) {
         val schemes = HashMap<String, Int>()
         /** 码 -> (词 -> 次数)，候选置顶就靠它 */
         val codes = HashMap<String, HashMap<String, Int>>(64)
+        /**
+         * 码 -> (词 -> 最近一次选中的时间戳 ms)。
+         *
+         * 与 codes 一一对应：codes 里记一次选中，picks 里记这次选中的时间。
+         * 用途：候选置顶按「最近选过」优先。只按累计次数排会有个死结 ——
+         * bzd 下「不知道」累计 5 次，用户新选「部长的」只有 1 次，永远顶不上去；
+         * 改成按时间排，刚选的词立刻到第一位。
+         */
+        val picks = HashMap<String, HashMap<String, Long>>(64)
         var keys = 0L
         var chars = 0L
         var lastDay = ""
@@ -110,6 +119,7 @@ class Personal(ctx: Context) {
         val apps: HashMap<String, AppSnap>,
         val schemes: HashMap<String, Int>,
         val codes: HashMap<String, HashMap<String, Int>>,
+        val picks: HashMap<String, HashMap<String, Long>>,
         val keys: Long,
         val chars: Long,
         val lastDay: String
@@ -177,6 +187,25 @@ class Personal(ctx: Context) {
                             if (w.isNotEmpty() && n > 0) m[w] = n
                         }
                         if (m.isNotEmpty()) codes[code] = m
+                    }
+                }
+                // v3 新增：码 -> 词 的最近选中时间。v2 文件没有这层，读到就是空表，
+                // topFor 会退化成纯次数排序（与旧版行为一致），不会因为升级而乱序。
+                val k2 = root.optJSONObject("picks")
+                if (k2 != null) {
+                    val ki = k2.keys()
+                    while (ki.hasNext()) {
+                        val code = ki.next()
+                        val o = k2.optJSONObject(code) ?: continue
+                        if (code.isEmpty()) continue
+                        val m = HashMap<String, Long>(4)
+                        val wi = o.keys()
+                        while (wi.hasNext()) {
+                            val w = wi.next()
+                            val ts = o.optLong(w, 0L)
+                            if (w.isNotEmpty() && ts > 0L) m[w] = ts
+                        }
+                        if (m.isNotEmpty()) picks[code] = m
                     }
                 }
                 // 文件格式版本：v1 只有 words/apps/schemes；v2 多一个 codes。读到未知版本也照常解析。
@@ -273,10 +302,19 @@ class Personal(ctx: Context) {
         synchronized(lock) {
             val m = codes[c] ?: HashMap<String, Int>(4).also { codes[c] = it }
             m[word] = (m[word] ?: 0) + 1
-            // 单码下最多留 12 个词：再多说明这个码本身的候选就很杂，留高频的就够
+            // 同一时刻记下「这次选中的时间」，topFor 靠它把刚选的词顶到第一位
+            val pk = picks[c] ?: HashMap<String, Long>(4).also { picks[c] = it }
+            pk[word] = System.currentTimeMillis()
+            // 单码下最多留 12 个词：再多说明这个码本身的候选就很杂，留高频的就够。
+            // 淘汰时排除刚选中的词 —— 否则选了个新词（计数 1）会立刻把自己删掉。
             if (m.size > MAX_PER_CODE) {
-                val victim = m.entries.minByOrNull { it.value }?.key
-                if (victim != null && victim != word) m.remove(victim)
+                val victim = m.entries
+                    .filter { it.key != word }
+                    .minByOrNull { it.value }?.key
+                if (victim != null) {
+                    m.remove(victim)
+                    pk.remove(victim)
+                }
             }
             trimCodes()
             pickRev++
@@ -297,17 +335,30 @@ class Personal(ctx: Context) {
         }
     }
 
-    /** 该输入码下最常选的词（次数降序，同次数按词序稳定），候选直接置顶 */
+    /**
+     * 该输入码下的候选置顶列表。
+     *
+     * 排序键：最近一次选中时间降序 → 累计次数降序 → 词字典序（保证稳定）。
+     * 打头用「最近」而不是「累计次数」，是为了让刚选过的词立刻到第一位：
+     * 高频码（bzd 下「不知道」已累计 5 次）如果按次数排，新选词永远顶不上去。
+     * 老数据（v2 文件）没有时间戳，ts=0，退化成纯次数排序，与旧版一致。
+     */
     fun topFor(code: String, limit: Int): List<String> {
         if (code.isEmpty() || limit <= 0) return emptyList()
         if (!enabled()) return emptyList()
         ensureLoaded()
+        val key = code.lowercase(Locale.US)
         val snap = synchronized(lock) {
-            val m = codes[code.lowercase(Locale.US)] ?: return emptyList()
-            m.entries.map { it.key to it.value }
+            val m = codes[key] ?: return emptyList()
+            val p = picks[key]
+            m.entries.map { Triple(it.key, it.value, p?.get(it.key) ?: 0L) }
         }
         return snap
-            .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
+            .sortedWith(
+                compareByDescending<Triple<String, Int, Long>> { it.third }
+                    .thenByDescending { it.second }
+                    .thenBy { it.first }
+            )
             .take(limit)
             .map { it.first }
     }
@@ -422,6 +473,8 @@ class Personal(ctx: Context) {
             val sc = HashMap(schemes)
             val cd = HashMap<String, HashMap<String, Int>>(codes.size)
             for ((code, m) in codes) cd[code] = HashMap(m)
+            val pd = HashMap<String, HashMap<String, Long>>(picks.size)
+            for ((code, m) in picks) pd[code] = HashMap(m)
             val a = HashMap<String, AppSnap>(apps.size)
             for ((name, rec) in apps) {
                 a[name] = AppSnap(rec.commits, rec.chars, rec.polite, toneOf(rec))
@@ -434,19 +487,20 @@ class Personal(ctx: Context) {
                 t?.cancel(false)
             } catch (_: Throwable) {
             }
-            Snap(w, a, sc, cd, keys, chars, lastDay)
+            Snap(w, a, sc, cd, pd, keys, chars, lastDay)
         }
         val snapWords = s.words
         val snapApps = s.apps
         val snapSchemes = s.schemes
         val snapCodes = s.codes
+        val snapPicks = s.picks
         val k = s.keys
         val c = s.chars
         val ld = s.lastDay
 
         val json = try {
             val root = JSONObject()
-            root.put("v", 2)
+            root.put("v", 3)
             root.put("keys", k)
             root.put("chars", c)
             root.put("lastDay", ld)
@@ -478,6 +532,16 @@ class Personal(ctx: Context) {
                 cd.put(code, o)
             }
             root.put("codes", cd)
+
+            // v3：码 -> 词 -> 最近选中时间（ms）。没有时间戳的老词不进这一层，
+            // 读回来 ts=0 就走次数排序，不会把老数据误判成「刚从没选过」。
+            val pj = JSONObject()
+            for ((code, m) in snapPicks) {
+                val o = JSONObject()
+                for ((word, ts) in m) o.put(word, ts)
+                pj.put(code, o)
+            }
+            root.put("picks", pj)
             root.toString()
         } catch (_: Throwable) {
             // 拼 JSON 失败（理论上只有非 ASCII 控制字符）：把这轮变更补回脏标记，下次再试
@@ -522,6 +586,7 @@ class Personal(ctx: Context) {
             apps.clear()
             schemes.clear()
             codes.clear()
+            picks.clear()
             pickRev++
             keys = 0L
             chars = 0L
@@ -602,7 +667,13 @@ class Personal(ctx: Context) {
             val m = codes[c]
             if (m != null) {
                 m.remove(w)
-                if (m.isEmpty()) codes.remove(c)
+                picks[c]?.remove(w)
+                if (m.isEmpty()) {
+                    codes.remove(c)
+                    picks.remove(c)
+                } else if (picks[c]?.isEmpty() == true) {
+                    picks.remove(c)
+                }
             }
             total--
             i++
