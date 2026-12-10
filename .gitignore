@@ -25,3 +25,6 @@ tools/dict-cache/
 .DS_Store
 Thumbs.db
 __pycache__/
+
+# ---- 构建期中间数据（可由 tools/extract_wetype.py 重新抽取） ----
+tools/data/

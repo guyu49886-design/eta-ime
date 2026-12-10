@@ -260,3 +260,15 @@ bash tools/make_keystore.sh   # 生成 keystore/eta-ime.jks + 随机口令 passw
 - 中文态全角标点自动映射、Shift 临时打大写英文
 - 静默检查更新（GitHub Releases），找到新版本只提示、不自动装
 - 崩溃与打点日志写 `files/logs/`，不含输入内容
+
+## 11. 开发文档与交接
+
+| 文档 | 内容 |
+|---|---|
+| [`docs/HANDOVER.md`](docs/HANDOVER.md) | **接手先看这份**：项目背景与硬约束、本版四条需求的拆解、逐条进度与证据、代码地图、构建/装机/出图命令、验收清单、未决问题、环境坑、关键决策、五行交接卡 |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 模块树与数据流向（按键 → 候选 → 上屏 → 学词） |
+| [`docs/DESIGN.md`](docs/DESIGN.md) | 设计系统：配色、尺寸、圆角、字重、动效曲线的出处与取舍 |
+| [`docs/wetype-dict.md`](docs/wetype-dict.md) | 微信输入法 `bwcn.bin` 词库格式逆向记录与候选打分重写依据 |
+| `docs/release-notes-1.x.x.md` | 各版本发版说明（GitHub Release 正文来源） |
+
+改代码前建议按 `HANDOVER.md` → `ARCHITECTURE.md` → `DESIGN.md` 的顺序读一遍：前一份讲「现在到哪了、下一步做什么」，后两份讲「为什么是这样」。

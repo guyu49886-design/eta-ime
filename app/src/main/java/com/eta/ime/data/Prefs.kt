@@ -140,27 +140,82 @@ class Prefs(ctx: Context) {
         get() = sp.getString("custom_phrases", "") ?: ""
         set(v) = put("custom_phrases", v)
 
-    // ---- 更新 ----
-    var autoCheckUpdate: Boolean
-        get() = sp.getBoolean("auto_check_update", true)
-        set(v) = put("auto_check_update", v)
-
-    var lastUpdateCheck: Long
-        get() = sp.getLong("last_update_check", 0L)
-        set(v) = sp.edit().putLong("last_update_check", v).apply()
-
-    var skippedVersion: String
-        get() = sp.getString("skipped_version", "") ?: ""
-        set(v) = put("skipped_version", v)
-
     // ---- 其他 ----
     var clipboardHistory: String
         get() = sp.getString("clipboard_history", "") ?: ""
         set(v) = put("clipboard_history", v)
 
-    var firstRun: Boolean
-        get() = sp.getBoolean("first_run", true)
-        set(v) = put("first_run", v)
+    // ---- 键盘外观方案 ----
+    /** wetype 微信输入法风 / gboard 谷歌风 / classic 经典 */
+    var keyboardStyle: String
+        get() = sp.getString("keyboard_style", "wetype") ?: "wetype"
+        set(v) = put("keyboard_style", v)
+
+    /** 键盘顶部工具栏是否显示 */
+    var kbToolbar: Boolean
+        get() = sp.getBoolean("kb_toolbar", true)
+        set(v) = put("kb_toolbar", v)
+
+    // ---- 个性化 ----
+    var personalEnabled: Boolean
+        get() = sp.getBoolean("personal_enabled", true)
+        set(v) = put("personal_enabled", v)
+
+    var personalLearning: Boolean
+        get() = sp.getBoolean("personal_learning", true)
+        set(v) = put("personal_learning", v)
+
+    // ---- 引导与协议 ----
+    var tosAccepted: Boolean
+        get() = sp.getBoolean("tos_accepted", false)
+        set(v) = put("tos_accepted", v)
+
+    var onboardingDone: Boolean
+        get() = sp.getBoolean("onboarding_done", false)
+        set(v) = put("onboarding_done", v)
+
+    // ---- 日志 ----
+    /** DEBUG / INFO / WARN / ERROR */
+    var logLevel: String
+        get() = sp.getString("log_level", "INFO") ?: "INFO"
+        set(v) = put("log_level", v)
+
+    // ---- 剪切板增强 ----
+    var clipUnlimitedTime: Boolean
+        get() = sp.getBoolean("clip_unlimited_time", true)
+        set(v) = put("clip_unlimited_time", v)
+
+    var clipUnlimitedChars: Boolean
+        get() = sp.getBoolean("clip_unlimited_chars", true)
+        set(v) = put("clip_unlimited_chars", v)
+
+    var clipShowImages: Boolean
+        get() = sp.getBoolean("clip_show_images", true)
+        set(v) = put("clip_show_images", v)
+
+    /** one / two */
+    var clipImageRows: String
+        get() = sp.getString("clip_image_rows", "one") ?: "one"
+        set(v) = put("clip_image_rows", v)
+
+    /** left / center / right */
+    var clipImageAlign: String
+        get() = sp.getString("clip_image_align", "center") ?: "center"
+        set(v) = put("clip_image_align", v)
+
+    var clipPaddingDp: Int
+        get() = sp.getInt("clip_padding_dp", 4)
+        set(v) = put("clip_padding_dp", v)
+
+    // ---- 外观细节 ----
+    /** auto / light / dark */
+    var darkMode: String
+        get() = sp.getString("dark_mode", "light") ?: "light"
+        set(v) = put("dark_mode", v)
+
+    var dynamicColor: Boolean
+        get() = sp.getBoolean("dynamic_color", false)
+        set(v) = put("dynamic_color", v)
 
     /** Eta 记忆文件（从 Eta 私有目录复制过来的一份副本），用于人格融合 */
     val memoryText: String

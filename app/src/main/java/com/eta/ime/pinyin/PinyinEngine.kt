@@ -3,135 +3,231 @@ package com.eta.ime.pinyin
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import com.eta.ime.data.Personal
 import java.io.BufferedReader
-import java.io.File
 import java.io.InputStreamReader
 
 private const val TAG = "PinyinEngine"
 
 /**
- * 轻量拼音候选引擎：全拼精确匹配 + 前缀补全 + 用户新词记忆。
- * 词库格式（assets/pinyin.txt，UTF-8）：
- *      ni 你 呢 尼
+ * 拼音候选引擎（分层打分版）。
+ *
+ * 词库格式（assets/pinyin.txt，UTF-8，纯文本可读）：
+ *      ni 你 呢 尼 泥
  *      nihao 你好
- * 想接完整词库时，把 Rime 词表按同样格式导出覆盖即可（见 docs/DESIGN.md）。
- * 简拼/双拼/九宫格是后续扩展点，接口已留在 [candidates]。
+ * 每个读音一行；**行序就是全局词频序**，行内词序是该读音下的词频序。
+ * 这样既不需要在文本里塞频次（体积），又能让排序有真实的频次依据：
+ * 加载时把 (键行号, 词在行内位置) 换算成一个单调递减的 freq 代理值。
+ *
+ * 候选分四层，严格按优先级拼：
+ *   1) 精确匹配：整串拼音 == 词的完整拼音（dict[code]）
+ *   2) 简拼匹配：首字母串 == 输入（bzd -> 不知道），以及首字母串前缀（bz -> 不知道）
+ *   3) 前缀匹配：词拼音以输入串开头，按词频降序
+ *   4) 单字兜底：同音字/前缀音节的单字，按频次
+ * 层内按 `词频 * 长度权重 * 用户记忆加权` 排序，用户记忆（码->词）永远置顶。
+ *
+ * 双拼：先把按键码还原成全拼音节串（Schemes.decode），再走同一套打分。
  */
 class PinyinEngine(private val ctx: Context) {
 
-    // LinkedHashMap 保序：词库按词频写入，前缀补全时高频词自然排前面
-    private val dict = LinkedHashMap<String, MutableList<String>>()
-    private val keyOrder = ArrayList<String>()
-    /** 读音 -> 词频排名（就是写入顺序），前缀补全时据此排序，避免遍历全表 */
-    private val rank = HashMap<String, Int>()
-    /** 用户选过的词，最近一次在前；候选排序时把这些词整体提到最前（这就是「越打越顺手」） */
-    private val userOrder = ArrayList<String>()
-    private var userIndex: HashMap<String, Int>? = null
-    /** 排好序的键表，前缀补全用二分定位，别每敲一个键都扫 6 万条 */
-    private var sortedKeys: List<String> = emptyList()
-    private var sortedDirty = true
-    // 简拼索引：首字母串 -> 高频词（ni hao -> nh）
-    private val initials = HashMap<String, MutableList<String>>()
-    private val userFile = File(ctx.filesDir, "user_words.txt")
+    /** 一个拼音键：行号（词频代理）+ 候选词（已按词频排好） */
+    private class Entry(val rank: Int, val words: Array<String>)
+
+    private val dict = HashMap<String, Entry>(1 shl 18)
+    /** 按字典序排好的键，前缀匹配二分用 */
+    private var sortedKeys: Array<String> = emptyArray()
+    /** 简拼索引：首字母串（已排序）+ 对应拼音键，两个平行数组，二分查前缀 */
+    private var initCodes: Array<String> = emptyArray()
+    private var initKeys: Array<String> = emptyArray()
+    private var wordCount = 0
+    private var loadMs = 0L
+    private var initialsMs = 0L
+
     private val lock = java.lang.Object()
     @Volatile
     private var ready = false
 
+    /** 码->词记忆；延迟创建，构造本身不碰磁盘 */
+    private val personal: Personal? by lazy {
+        try {
+            Personal(ctx)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     init {
-        // 词库 2~3MB，放后台线程读：键盘先显示，第一次取候选时再等结果
         Thread({
             val t0 = SystemClock.uptimeMillis()
-            load()
-            Log.i(TAG, "dict loaded in ${SystemClock.uptimeMillis() - t0} ms, keys=${keyOrder.size}, words=${dict.values.sumOf { it.size }}")
+            loadDict()
+            // 词库一解析完就放行：简拼索引还要再花一两百毫秒，不能让它挡住第一屏候选
             ready = true
             synchronized(lock) { lock.notifyAll() }
+            val tMid = SystemClock.uptimeMillis()
+            buildInitials()
+            // personal.json 也在这条后台线程里预读，避免第一次查候选时在主线程读盘
+            try {
+                personal?.warmup()
+                migrateUserWords()
+            } catch (_: Throwable) {
+            }
+            loadMs = SystemClock.uptimeMillis() - t0
+            initialsMs = SystemClock.uptimeMillis() - tMid
+            Log.i(TAG, "dict loaded in $loadMs ms (initials $initialsMs ms), keys=${dict.size}, words=$wordCount, initials=${initCodes.size}")
         }, "eta-ime-dict").apply { priority = Thread.NORM_PRIORITY - 1 }.start()
     }
 
-    /** 等词库就绪（只会在「键盘已显示但词库还没读完」的极短窗口里阻塞一次） */
-    private fun awaitReady() {
-        if (ready) return
-        synchronized(lock) { while (!ready) lock.wait(3000) }
+    /**
+     * 老版本把每次选词 append 到 files/user_words.txt（键盘线程直接写盘，文件还会无限长）。
+     * 现在改成 Personal 的「码->词」节流落盘，这里把旧文件一次性搬进去，升级后手感不断档，
+     * 搬完改名 .bak，下次不再重复读。
+     */
+    private fun migrateUserWords() {
+        val p = personal ?: return
+        val f = java.io.File(ctx.filesDir, "user_words.txt")
+        if (!f.isFile) return
+        var n = 0
+        try {
+            f.bufferedReader().useLines { lines ->
+                for (line in lines) {
+                    if (n >= 20000) break
+                    val sp = line.indexOf(' ')
+                    if (sp <= 0) continue
+                    val code = line.substring(0, sp).trim()
+                    val word = line.substring(sp + 1).trim()
+                    if (code.isEmpty() || word.isEmpty() || word.length > 12) continue
+                    p.onPick(code, word)
+                    n++
+                }
+            }
+            f.renameTo(java.io.File(ctx.filesDir, "user_words.txt.bak"))
+            Log.i(TAG, "migrated $n old user_words.txt picks into personal codes")
+        } catch (_: Throwable) {
+        }
     }
 
-    private fun load() {
+    private fun awaitReady() {
+        if (ready) return
+        synchronized(lock) { while (!ready) lock.wait(4000) }
+    }
+
+    // ------------------------------------------------------------------ 加载
+
+    private fun loadDict() {
         try {
             ctx.assets.open("pinyin.txt").use { ins ->
-                BufferedReader(InputStreamReader(ins, Charsets.UTF_8)).forEachLine { raw ->
-                    // 手工切空格、不建 Regex：2.5MB 词库靠这个从 600ms 压到 200ms 级
+                BufferedReader(InputStreamReader(ins, Charsets.UTF_8), 1 shl 16).forEachLine { raw ->
                     val n = raw.length
+                    if (n == 0 || raw[0] == '#') return@forEachLine
                     var i = 0
                     while (i < n && raw[i] == ' ') i++
-                    if (i >= n || raw[i] == '#') return@forEachLine
+                    if (i >= n) return@forEachLine
                     var j = i
                     while (j < n && raw[j] != ' ' && raw[j] != '\t') j++
                     val py = raw.substring(i, j).lowercase()
                     if (py.isEmpty()) return@forEachLine
-                    val exist = dict[py]
-                    if (exist == null) {
-                        rank[py] = keyOrder.size
-                        keyOrder.add(py)
-                        sortedDirty = true
-                    }
-                    val list = exist ?: ArrayList<String>(8).also { dict[py] = it }
+                    // 手工切词，不用 split/正则：3.7MB 词库靠这个把加载压在几百毫秒
+                    var count = 0
                     var k = j
                     while (k < n) {
                         while (k < n && (raw[k] == ' ' || raw[k] == '\t')) k++
+                        if (k >= n) break
                         val s = k
                         while (k < n && raw[k] != ' ' && raw[k] != '\t') k++
-                        if (k > s) list.add(raw.substring(s, k))
+                        if (k > s) count++
                     }
-                }
-            }
-        } catch (_: Exception) {
-        }
-        try {
-            ctx.assets.open("pinyin_initials.txt").use { ins ->
-                BufferedReader(InputStreamReader(ins, Charsets.UTF_8)).forEachLine { raw ->
-                    val n = raw.length
-                    var i = 0
-                    while (i < n && raw[i] == ' ') i++
-                    if (i >= n || raw[i] == '#') return@forEachLine
-                    var j = i
-                    while (j < n && raw[j] != ' ') j++
-                    val key = raw.substring(i, j)
-                    if (key.isEmpty()) return@forEachLine
-                    val l = ArrayList<String>(8)
-                    var k = j
-                    while (k < n) {
-                        while (k < n && raw[k] == ' ') k++
+                    if (count == 0) return@forEachLine
+                    val arr = arrayOfNulls<String>(count)
+                    var idx = 0
+                    k = j
+                    while (k < n && idx < count) {
+                        while (k < n && (raw[k] == ' ' || raw[k] == '\t')) k++
+                        if (k >= n) break
                         val s = k
-                        while (k < n && raw[k] != ' ') k++
-                        if (k > s) l.add(raw.substring(s, k))
+                        while (k < n && raw[k] != ' ' && raw[k] != '\t') k++
+                        if (k > s) arr[idx++] = raw.substring(s, k)
                     }
-                    if (l.isNotEmpty()) initials[key] = l
+                    @Suppress("UNCHECKED_CAST")
+                    val words = arr as Array<String>
+                    dict[py] = Entry(dict.size, words)
+                    wordCount += words.size
                 }
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
-        try {
-            if (userFile.exists()) {
-                userFile.readLines().forEach { line ->
-                    val p = line.trim().split(Regex("\\s+"))
-                    if (p.size >= 2) {
-                        if (!dict.containsKey(p[0])) keyOrder.add(p[0])
-                        dict.getOrPut(p[0]) { ArrayList() }.add(0, p[1])
-                        userOrder.remove(p[1])
-                        userOrder.add(0, p[1])
-                    }
-                }
-            }
-        } catch (_: Exception) {
-        }
+        sortedKeys = dict.keys.toTypedArray()
+        sortedKeys.sort()
     }
 
     /**
-     * 把「按键码 + 上屏词」记进用户词库。
-     * 双拼的按键码不是拼音（小鹤 `i` 可能是 ch/zh/i…），必须先还原成候选来源的全拼音节再记，
-     * 否则下次同一个码去查词库永远查不到——这就是「打字不记住」的根因之一。
+     * 建简拼索引：每个拼音键只收**一条**首字母串（最长音节优先的切分），
+     * 两个平行数组按 (首字母串, 拼音键) 排序，查询时二分定位，代价 log n + 命中数。
+     * 常见键 16.5 万条 × 一条 3 字母串，比「一个键存 3 种切法」省 2/3 内存。
+     */
+    private fun buildInitials() {
+        val codes = ArrayList<String>(dict.size)
+        val keys = ArrayList<String>(dict.size)
+        for (k in dict.keys) {
+            val ini = initialsOf(k) ?: continue
+            codes.add(ini)
+            keys.add(k)
+        }
+        val order = codes.indices.sortedWith(compareBy({ codes[it] }, { keys[it] }))
+        initCodes = Array(order.size) { codes[order[it]] }
+        initKeys = Array(order.size) { keys[order[it]] }
+    }
+
+    private val sbTmp = StringBuilder(24)
+
+    /**
+     * 取一个拼音键的首字母串，只取一条：**最长音节优先**的切分。
+     *  - zenmeyang -> zen-me-yang -> zmy
+     *  - xian       -> xian         -> x   （「西安」这种 xi+an 的歧义不再单列，
+     *    真按 xa 打字的人极少，而每个键多存一条要多 50 字节 × 16 万 = 8MB）
+     * 更长的词用「首字母前缀」层兜住：什么时候 -> smsh，用户打 sms 时按前缀命中。
+     */
+    private fun initialsOf(key: String): String? {
+        if (key.isEmpty() || key.length > 24) return null
+        val sb = StringBuilder(8)
+        return if (dfsFirst(key, 0, sb)) sb.toString() else null
+    }
+
+    /** DFS，长的音节优先；只要第一条走通的切法 */
+    private fun dfsFirst(key: String, pos: Int, sb: StringBuilder): Boolean {
+        if (pos == key.length) return sb.isNotEmpty()
+        var node = sylRoot
+        val ends = IntArray(6)
+        var cnt = 0
+        var i = pos
+        while (i < key.length && i - pos < SYL_MAX) {
+            node = node.children?.get(key[i]) ?: break
+            i++
+            if (node.terminal) ends[cnt++] = i
+        }
+        // 从最长音节往回试
+        for (k in cnt - 1 downTo 0) {
+            val end = ends[k]
+            sb.append(key[pos])
+            if (dfsFirst(key, end, sb)) return true
+            sb.setLength(sb.length - 1)
+        }
+        return false
+    }
+
+    // ------------------------------------------------------------------ 记忆
+
+    /**
+     * 用户选词：记「码 -> 词」。双拼先还原成全拼，否则下次同一个码永远查不到。
      */
     fun learnByCode(code: String, scheme: String, word: String) {
         if (code.isBlank() || word.isBlank()) return
+        val p = personal
+        if (p != null) {
+            try {
+                p.onPick(code.lowercase(), word)
+            } catch (_: Throwable) {
+            }
+        }
         val alts = if (Schemes.isShuangpin(scheme)) {
             Schemes.ensureLoaded(ctx)
             Schemes.decode(scheme, code)
@@ -139,46 +235,277 @@ class PinyinEngine(private val ctx: Context) {
             listOf(code)
         }
         if (alts.isEmpty()) return
-        // 单键码会展开出十几条音节，只记前几条：既保证下次同码能命中，又不会把词库写脏
-        alts.take(4).forEach { py -> if (py.isNotBlank()) learn(py, word.lowercase()) }
+        alts.take(4).forEach { py -> if (py.isNotBlank()) learn(py, word) }
     }
 
-    /** 用户选过的词提到最前，并记住拼音映射（下次能直接打出来） */
+    /** 兼容旧调用：把词提到该拼音键最前（进程内生效，落盘在 Personal 里） */
     fun learn(pinyin: String, word: String) {
         if (pinyin.isBlank() || word.isBlank()) return
         memoKey = ""
-        if (!dict.containsKey(pinyin)) {
-            rank[pinyin] = keyOrder.size
-            keyOrder.add(pinyin)
-            sortedDirty = true
+        val e = dict[pinyin]
+        if (e == null) {
+            dict[pinyin] = Entry(dict.size, arrayOf(word))
+            sortedKeys = dict.keys.toTypedArray()
+            sortedKeys.sort()
+            wordCount += 1
+            return
         }
-        val list = dict.getOrPut(pinyin) { ArrayList() }
-        if (list.firstOrNull() == word) return   // 已经在最前，不必重复写盘
-        list.remove(word)
-        list.add(0, word)
-        userOrder.remove(word)
-        userOrder.add(0, word)
-        if (userOrder.size > 5000) userOrder.removeAt(userOrder.size - 1)
-        userIndex = null
-        try {
-            userFile.appendText("$pinyin $word\n")
-        } catch (_: Exception) {
+        val list = e.words
+        if (list.firstOrNull() == word) return
+        val out = ArrayList<String>(list.size + 1)
+        out.add(word)
+        for (w in list) if (w != word) out.add(w)
+        dict[pinyin] = Entry(e.rank, out.toTypedArray())
+    }
+
+    private fun boost(code: String, word: String): Int {
+        val p = personal ?: return 0
+        return try {
+            p.boost(code, word)
+        } catch (_: Throwable) {
+            0
+        }
+    }
+
+    // ------------------------------------------------------------------ 查询
+
+    // 只缓存最近一次查询：候选条每次按键都会重算，重复调用直接命中
+    private var memoKey: String = ""
+    private var memoVal: List<String> = emptyList()
+
+    fun candidates(input: String, limit: Int = 24, scheme: String = Schemes.QP): List<String> {
+        val py = input.lowercase()
+        if (py.isEmpty()) return emptyList()
+        awaitReady()
+        // 缓存 key 里带「码->词」版本号：用户选过一次词，下一次查同一个码就必须重算
+        val ck = "$scheme|$limit|${rev()}|$py"
+        if (ck == memoKey) return memoVal
+        val res = compute(py, limit, scheme)
+        memoKey = ck
+        memoVal = res
+        return res
+    }
+
+    private fun rev(): Int {
+        val p = personal ?: return 0
+        return try {
+            p.revision()
+        } catch (_: Throwable) {
+            0
+        }
+    }
+
+    private fun compute(code: String, limit: Int, scheme: String): List<String> {
+        if (!Schemes.isShuangpin(scheme)) return rankQuery(code, limit)
+        Schemes.ensureLoaded(ctx)
+        val alts = Schemes.decode(scheme, code)
+        if (alts.isEmpty()) return rankQuery(code, limit)
+        // 双拼一个按键码会展开出十几条全拼串，按词频序轮流取，避免每条都扫全表
+        val ordered = alts.sortedBy { dict[it]?.rank ?: Int.MAX_VALUE }
+        val lists = ArrayList<List<String>>(ordered.size)
+        val per = minOf(limit, 8)
+        for (alt in ordered) {
+            // 注意第三参：记忆按「用户实际敲的按键串」记（双拼码），不是展开后的全拼
+            val l = rankQuery(alt, per, code)
+            if (l.isNotEmpty()) lists.add(l)
+            if (lists.size >= 8) break
+        }
+        if (lists.isEmpty()) return emptyList()
+        val out = LinkedHashSet<String>()
+        var round = 0
+        while (out.size < limit && round < per) {
+            var added = false
+            for (l in lists) {
+                val w = l.getOrNull(round) ?: continue
+                if (out.add(w)) added = true
+                if (out.size >= limit) break
+            }
+            if (!added) break
+            round++
+        }
+        return out.toList()
+    }
+
+    /**
+     * 打分：score = 词频代理 * 长度权重 * 用户记忆加权。
+     *  - 词频代理：1e6 / (1 + 行号 + 行内位置*8)，行号越小越常用
+     *  - 长度权重：1 + 0.05*(字数-1)，最多 +20%；长词更"完整"，但压不过频次
+     *  - 用户记忆：同一 code 下选过的词 ×(3 + 1.2*次数)，并且计数最高的直接置顶
+     */
+    private fun scoreOf(rank: Int, pos: Int, word: String, code: String): Double {
+        val freq = 1_000_000.0 / (1.0 + rank + pos * 8.0)
+        val lenW = 1.0 + 0.05 * minOf(word.length - 1, 4)
+        val b = boost(code, word)
+        val userW = if (b > 0) 3.0 + minOf(b, 5) * 1.2 else 1.0
+        return freq * lenW * userW
+    }
+
+    private class Hit(val word: String, val score: Double)
+
+    /**
+     * @param code 用来查词库的拼音键（双拼时是展开后的全拼）
+     * @param mem  用来查「码->词」记忆的码（双拼时是原始按键串），两者在全拼下相同
+     */
+    private fun rankQuery(code: String, limit: Int, mem: String = code): List<String> {
+        val out = ArrayList<String>(limit + 8)
+        val seen = HashSet<String>(limit * 4)
+
+        // 0) 用户记忆置顶：同一 code 下选过的词，按次数降序排最前
+        val pinned = pinnedFor(mem)
+        if (pinned.isNotEmpty()) {
+            for (w in pinned) {
+                if (seen.add(w)) out.add(w)
+                if (out.size >= limit) return out
+            }
+        }
+
+        // 1) 精确匹配：整串拼音 == 词的全拼
+        val exact = dict[code]
+        if (exact != null) {
+            var i = 0
+            while (i < exact.words.size && out.size < limit) {
+                val w = exact.words[i]
+                if (seen.add(w)) out.add(w)
+                i++
+                if (i >= 32) break   // 单音节键动辄几十个同音字，取前 32 个够了
+            }
+        }
+
+        // 2) 简拼：首字母串完全等于输入（bzd -> 不知道 / nh -> 你好 / wsm -> 为什么）
+        val hits = ArrayList<Hit>(64)
+        collectInitials(code, exactOnly = true, hits = hits, mem = mem)
+        // 3) 简拼前缀（bz -> 不知道），只在输入 >=2 字母时开，1 个字母会命中太多
+        if (code.length in 2..6) collectInitials(code, exactOnly = false, hits = hits, mem = mem)
+        if (hits.isNotEmpty()) {
+            hits.sortWith(compareByDescending { it.score })
+            for (h in hits) {
+                if (seen.add(h.word)) out.add(h.word)
+                if (out.size >= limit) return out
+            }
+        }
+
+        // 4) 前缀匹配：词拼音以输入串开头，按词频降序
+        if (out.size < limit) {
+            val ph = ArrayList<Hit>(64)
+            for (k in prefixKeys(code)) {
+                if (k == code) continue
+                val e = dict[k] ?: continue
+                val w = e.words[0]
+                ph.add(Hit(w, scoreOf(e.rank, 0, w, mem)))
+                if (ph.size >= 400) break
+            }
+            ph.sortWith(compareByDescending { it.score })
+            for (h in ph) {
+                if (seen.add(h.word)) out.add(h.word)
+                if (out.size >= limit) return out
+            }
+        }
+
+        // 5) 单字兜底：同音字按频次继续补
+        if (out.size < limit && exact != null) {
+            var i = 32
+            while (i < exact.words.size && out.size < limit) {
+                val w = exact.words[i]
+                if (seen.add(w)) out.add(w)
+                i++
+            }
+        }
+
+        // 6) 分段兜底：整串查不到词（jintiantianqi / nihaoma 这种整句拼音）时，
+        //    把码切成两个词，拼出「今天天气」这种候选。只在没货时兜底，不抢正常层的位。
+        if (out.isEmpty()) segmentFallback(code, limit, out, seen)
+
+        if (out.isEmpty()) out.add(code)
+        return out
+    }
+
+    /**
+     * 两段切分：code = 前段键 + 后段键，两个键都要在词库里。
+     * 代价 O(码长) 次哈希查找，长码也只多几微秒，不会拖慢首屏。
+     */
+    private fun segmentFallback(code: String, limit: Int, out: ArrayList<String>, seen: HashSet<String>) {
+        val n = code.length
+        if (n < 4) return
+        val cands = ArrayList<Hit>(16)
+        var i = 1
+        while (i < n) {
+            val a = dict[code.substring(0, i)]
+            val b = dict[code.substring(i)]
+            if (a != null && b != null) {
+                val lw = a.words[0]
+                val rw = b.words[0]
+                val w = lw + rw
+                if (w.length in 2..10) {
+                    // 两段分数相加：宁要「我+要吃饭」也不要「我要吃+反」。
+                    // 取 min 会偏向"两段都很常见"的组合，实测会把长尾段（要吃饭）压死。
+                    cands.add(Hit(w, scoreOf(a.rank, 0, lw, code) + scoreOf(b.rank, 0, rw, code)))
+                }
+            }
+            i++
+        }
+        if (cands.isEmpty()) return
+        cands.sortWith(compareByDescending { it.score })
+        for (h in cands) {
+            if (seen.add(h.word)) out.add(h.word)
+            if (out.size >= limit) return
+        }
+    }
+
+    private fun pinnedFor(code: String): List<String> {
+        val p = personal ?: return emptyList()
+        return try {
+            p.topFor(code, 6)
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    /**
+     * 收集首字母匹配。
+     * @param exactOnly true=首字母串完全相同；false=以 code 开头（前缀）
+     */
+    private fun collectInitials(code: String, exactOnly: Boolean, hits: ArrayList<Hit>, mem: String = code) {
+        if (code.length > 6) return
+        var lo = 0
+        var hi = initCodes.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (initCodes[mid] < code) lo = mid + 1 else hi = mid
+        }
+        var i = lo
+        var guard = 0
+        while (i < initCodes.size && guard < 400) {
+            val c = initCodes[i]
+            if (exactOnly) {
+                if (c != code) break
+            } else {
+                if (!c.startsWith(code)) break
+            }
+            val key = initKeys[i]
+            val e = dict[key]
+            if (e != null && key != code) {
+                // 每个键贡献前 3 个词：bzd 命中 buzhidao 时，不知道 排第一即可
+                var pos = 0
+                while (pos < e.words.size && pos < 3) {
+                    val w = e.words[pos]
+                    hits.add(Hit(w, scoreOf(e.rank, pos, w, mem)))
+                    pos++
+                }
+            }
+            i++
+            guard++
         }
     }
 
     /** 二分定位所有以 prefix 开头的键（已排序，代价 log n + 命中数） */
     private fun prefixKeys(prefix: String): List<String> {
-        if (sortedDirty) {
-            sortedKeys = keyOrder.sorted()
-            sortedDirty = false
-        }
         var lo = 0
         var hi = sortedKeys.size
         while (lo < hi) {
             val mid = (lo + hi) ushr 1
             if (sortedKeys[mid] < prefix) lo = mid + 1 else hi = mid
         }
-        val res = ArrayList<String>()
+        val res = ArrayList<String>(16)
         var i = lo
         while (i < sortedKeys.size) {
             val k = sortedKeys[i]
@@ -190,97 +517,63 @@ class PinyinEngine(private val ctx: Context) {
         return res
     }
 
-    // 只缓存最近一次查询：候选条每次按键都会重算，重复调用直接命中
-    private var memoKey: String = ""
-    private var memoVal: List<String> = emptyList()
+    /** 词库规模（设置页/自检用）：key 数、词条数、加载耗时 */
+    fun stats(): Triple<Int, Int, Long> = Triple(dict.size, wordCount, loadMs)
 
-    fun candidates(input: String, limit: Int = 24, scheme: String = Schemes.QP): List<String> {
-        val py = input.lowercase()
-        if (py.isEmpty()) return emptyList()
-        awaitReady()
-        val ck = "$scheme|$limit|$py"
-        if (ck == memoKey) return memoVal
-        val raw = compute(py, limit, scheme)
-        val res = promoteLearned(raw, limit)
-        memoKey = ck
-        memoVal = res
-        return res
-    }
+    private companion object {
+        const val SYL_MAX = 6
 
-    /** 把用户选过的词在这个候选集合里整体提到最前，其余保持原顺序（不改词库本身的词频） */
-    private fun promoteLearned(list: List<String>, limit: Int): List<String> {
-        if (list.isEmpty() || userOrder.isEmpty()) return list
-        val idx = userIndex ?: HashMap<String, Int>(userOrder.size).also { m ->
-            userOrder.forEachIndexed { i, w -> if (!m.containsKey(w)) m[w] = i }
-            userIndex = m
+        /** 音节表做成的查表集合（类加载期建一次，所有实例共享） */
+        val SYLLABLES: HashSet<String> = HashSet<String>(512).also { set ->
+            for (x in SYLLABLE_TABLE.split(' ')) if (x.isNotEmpty()) set.add(x)
         }
-        val learned = list.filter { idx.containsKey(it) }.sortedBy { idx[it] ?: Int.MAX_VALUE }
-        if (learned.isEmpty()) return list
-        val learnedSet = HashSet(learned)
-        val rest = list.filter { !learnedSet.contains(it) }
-        return (learned + rest).take(limit)
-    }
 
-    private fun compute(py: String, limit: Int, scheme: String): List<String> {
-        if (!Schemes.isShuangpin(scheme)) return candidatesQp(py, limit)
-        Schemes.ensureLoaded(ctx)
-        // 双拼：先把按键码还原成全拼串（半截输入会展开成多条），再走同一套词库
-        val alts = Schemes.decode(scheme, py)
-        if (alts.isEmpty()) return emptyList()
-        // 按词频顺序展开前若干条全拼串（每条只取前 10 个），再轮流上屏：
-        // 单键输入能把十几个音节的常用字都摆出来，长码也不会每键重算几十遍词表
-        val ordered = alts.sortedBy { rank[it] ?: Int.MAX_VALUE }
-        val perAlt = minOf(limit, 10)
-        val lists = ArrayList<List<String>>(ordered.size)
-        for (alt in ordered) {
-            val l = candidatesQp(alt, perAlt, allowRaw = false)
-            if (l.isNotEmpty()) lists.add(l)
-            if (lists.size >= 10) break
+        /**
+         * 音节前缀树：查音节只沿字符走，不用 substring。substring 是分配大户，
+         * 16.5 万键全切一遍会产生百万级临时对象，实测让加载慢了约 700ms。
+         * 放 companion：类加载期就建好，早于任何实例字段和加载线程。
+         */
+        class SylNode {
+            var terminal = false
+            var children: HashMap<Char, SylNode>? = null
         }
-        if (lists.isEmpty()) return emptyList()
-        val out = LinkedHashSet<String>()
-        var round = 0
-        while (out.size < limit && round < limit) {
-            var added = false
-            for (l in lists) {
-                val w = l.getOrNull(round) ?: continue
-                if (out.add(w)) added = true
-            }
-            if (!added) break
-            round++
-        }
-        return out.toList().take(limit)
-    }
 
-    private fun candidatesQp(py: String, limit: Int, allowRaw: Boolean = true): List<String> {
-        val out = LinkedHashSet<String>()
-        // 纯声母输入（nh / zj / wm）直接走简拼索引
-        val pureInitials = py.length >= 2 && py.none { it in "aeiou" }
-        if (pureInitials) {
-            initials[py]?.let { out.addAll(it.take(limit)) }
-            if (out.isNotEmpty()) return out.toList().take(limit)
-        }
-        val exact = dict[py]
-        // 1) 前两个单字（最常用）
-        exact?.take(6)?.let { out.addAll(it) }
-        // 2) 前缀词：二分定位前缀段，再按词频排名取，避免每敲一个键都扫全表
-        if (out.size < limit) {
-            val hits = ArrayList<Pair<Int, String>>()
-            for (k in prefixKeys(py)) {
-                if (k == py) continue
-                val w = dict[k]?.firstOrNull() ?: continue
-                hits.add((rank[k] ?: Int.MAX_VALUE) to w)
-                if (hits.size >= 500) break
-            }
-            hits.sortBy { it.first }
-            for (h in hits) {
-                out.add(h.second)
-                if (out.size >= limit) break
+        val sylRoot: SylNode = SylNode().also { root ->
+            for (x in SYLLABLES) {
+                var node = root
+                for (c in x) {
+                    val m = node.children ?: HashMap<Char, SylNode>(4).also { node.children = it }
+                    node = m.getOrPut(c) { SylNode() }
+                }
+                node.terminal = true
             }
         }
-        // 3) 剩下的同音单字
-        exact?.drop(6)?.let { out.addAll(it) }
-        if (out.isEmpty() && allowRaw) out.add(py)
-        return out.toList().take(limit)
+
+
+        /**
+         * 标准普通话音节表（418 个，含 hm/hng/n/ng/m 这类叹词），
+         * 只用于把拼音键切回音节以取首字母，与具体词库无关。
+         */
+        const val SYLLABLE_TABLE =
+            "a ai an ang ao ba bai ban bang bao bei ben beng bi bian biao bie bin bing bo bu ca cai can " +
+            "cang cao ce cen ceng cha chai chan chang chao che chen cheng chi chong chou chu chua chuai " +
+            "chuan chuang chui chun chuo ci cong cou cu cuan cui cun cuo da dai dan dang dao de dei den " +
+            "deng di dia dian diao die ding diu dong dou du duan dui dun duo e ei en eng er fa fan fang " +
+            "fei fen feng fiao fo fou fu ga gai gan gang gao ge gei gen geng gong gou gu gua guai guan " +
+            "guang gui gun guo ha hai han hang hao he hei hen heng hm hng hong hou hu hua huai huan " +
+            "huang hui hun huo ji jia jian jiang jiao jie jin jing jiong jiu ju juan jue jun ka kai kan " +
+            "kang kao ke kei ken keng kong kou ku kua kuai kuan kuang kui kun kuo la lai lan lang lao le " +
+            "lei len leng li lia lian liang liao lie lin ling liu lo long lou lu luan lue lun luo m ma " +
+            "mai man mang mao me mei men meng mi mian miao mie min ming miu mo mou mu n na nai nan nang " +
+            "nao ne nei nen neng ng ni nia nian niang niao nie nin ning niu nong nou nu nuan nue nun nuo " +
+            "o ou pa pai pan pang pao pei pen peng pi pian piao pie pin ping po pou pu qi qia qian qiang " +
+            "qiao qie qin qing qiong qiu qu quan que qun ran rang rao re ren reng ri rong rou ru rua ruan " +
+            "rui run ruo sa sai san sang sao se sen seng sha shai shan shang shao she shei shen sheng " +
+            "shi shou shu shua shuai shuan shuang shui shun shuo si song sou su suan sui sun suo ta tai " +
+            "tan tang tao te tei teng ti tian tiao tie ting tong tou tu tuan tui tun tuo wa wai wan wang " +
+            "wei wen weng wo wu xi xia xian xiang xiao xie xin xing xiong xiu xu xuan xue xun ya yan yang " +
+            "yao ye yi yin ying yo yong you yu yuan yue yun za zai zan zang zao ze zei zen zeng zha zhai " +
+            "zhan zhang zhao zhe zhei zhen zheng zhi zhong zhou zhu zhua zhuai zhuan zhuang zhui zhun " +
+            "zhuo zi zong zou zu zuan zui zun zuo"
     }
 }
