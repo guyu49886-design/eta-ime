@@ -33,12 +33,14 @@ class PinyinEngine(private val ctx: Context) {
     /** 一个拼音键：行号（词频代理）+ 候选词（已按词频排好） */
     private class Entry(val rank: Int, val words: Array<String>)
 
-    private val dict = HashMap<String, Entry>(1 shl 18)
+    private val dict = HashMap<String, Entry>(1 shl 19)
+    /** 词库读写锁：buildInitials 迭代 dict 时 learn() 可能插新键，直接迭代会 CME（整进程崩） */
+    private val dictLock = Any()
     /** 按字典序排好的键，前缀匹配二分用 */
-    private var sortedKeys: Array<String> = emptyArray()
+    @Volatile private var sortedKeys: Array<String> = emptyArray()
     /** 简拼索引：首字母串（已排序）+ 对应拼音键，两个平行数组，二分查前缀 */
-    private var initCodes: Array<String> = emptyArray()
-    private var initKeys: Array<String> = emptyArray()
+    @Volatile private var initCodes: Array<String> = emptyArray()
+    @Volatile private var initKeys: Array<String> = emptyArray()
     private var wordCount = 0
     private var loadMs = 0L
     private var initialsMs = 0L
@@ -46,6 +48,9 @@ class PinyinEngine(private val ctx: Context) {
     private val lock = java.lang.Object()
     @Volatile
     private var ready = false
+    /** 词库加载失败（OOM / 资源损坏）：查询直接返回空候选，不再每键阻塞 4 秒 */
+    @Volatile
+    private var failed = false
 
     /** 码->词记忆；延迟创建，构造本身不碰磁盘 */
     private val personal: Personal? by lazy {
@@ -59,21 +64,27 @@ class PinyinEngine(private val ctx: Context) {
     init {
         Thread({
             val t0 = SystemClock.uptimeMillis()
-            loadDict()
+            try {
+                loadDict()
+            } catch (t: Throwable) {
+                failed = true
+                Log.e(TAG, "loadDict threw: $t")
+            }
             // 词库一解析完就放行：简拼索引还要再花一两百毫秒，不能让它挡住第一屏候选
-            ready = true
+            ready = !failed
             synchronized(lock) { lock.notifyAll() }
             val tMid = SystemClock.uptimeMillis()
-            buildInitials()
-            // personal.json 也在这条后台线程里预读，避免第一次查候选时在主线程读盘
             try {
+                if (!failed) buildInitials()
+                loadMs = tMid - t0
+                initialsMs = SystemClock.uptimeMillis() - tMid
+                // personal.json 也在这条后台线程里预读，避免第一次查候选时在主线程读盘
                 personal?.warmup()
                 migrateUserWords()
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "initials/warmup failed: $t")
             }
-            loadMs = SystemClock.uptimeMillis() - t0
-            initialsMs = SystemClock.uptimeMillis() - tMid
-            Log.i(TAG, "dict loaded in $loadMs ms (initials $initialsMs ms), keys=${dict.size}, words=$wordCount, initials=${initCodes.size}")
+            Log.i(TAG, "dict loaded in $loadMs ms (initials $initialsMs ms), keys=${dict.size}, words=$wordCount, initials=${initCodes.size}, failed=$failed")
         }, "eta-ime-dict").apply { priority = Thread.NORM_PRIORITY - 1 }.start()
     }
 
@@ -107,8 +118,15 @@ class PinyinEngine(private val ctx: Context) {
     }
 
     private fun awaitReady() {
-        if (ready) return
-        synchronized(lock) { while (!ready) lock.wait(4000) }
+        if (ready || failed) return
+        synchronized(lock) {
+            var rounds = 2
+            while (!ready && !failed && rounds > 0) {
+                lock.wait(4000)
+                rounds--
+            }
+            if (!ready) failed = true
+        }
     }
 
     // ------------------------------------------------------------------ 加载
@@ -153,10 +171,11 @@ class PinyinEngine(private val ctx: Context) {
                     wordCount += words.size
                 }
             }
-        } catch (_: Throwable) {
+            sortedKeys = dict.keys.toTypedArray().also { it.sort() }
+        } catch (t: Throwable) {
+            Log.e(TAG, "loadDict failed: $t")
+            failed = true
         }
-        sortedKeys = dict.keys.toTypedArray()
-        sortedKeys.sort()
     }
 
     /**
@@ -165,9 +184,11 @@ class PinyinEngine(private val ctx: Context) {
      * 常见键 16.5 万条 × 一条 3 字母串，比「一个键存 3 种切法」省 2/3 内存。
      */
     private fun buildInitials() {
-        val codes = ArrayList<String>(dict.size)
-        val keys = ArrayList<String>(dict.size)
-        for (k in dict.keys) {
+        // 先取快照再迭代：learn() 可能在另一条线程往 dict 插新键
+        val snapshot = synchronized(dictLock) { ArrayList(dict.keys) }
+        val codes = ArrayList<String>(snapshot.size)
+        val keys = ArrayList<String>(snapshot.size)
+        for (k in snapshot) {
             val ini = initialsOf(k) ?: continue
             codes.add(ini)
             keys.add(k)
@@ -242,20 +263,39 @@ class PinyinEngine(private val ctx: Context) {
     fun learn(pinyin: String, word: String) {
         if (pinyin.isBlank() || word.isBlank()) return
         memoKey = ""
-        val e = dict[pinyin]
-        if (e == null) {
-            dict[pinyin] = Entry(dict.size, arrayOf(word))
-            sortedKeys = dict.keys.toTypedArray()
-            sortedKeys.sort()
-            wordCount += 1
-            return
+        synchronized(dictLock) {
+            val e = dict[pinyin]
+            if (e == null) {
+                dict[pinyin] = Entry(dict.size, arrayOf(word))
+                // 二分插入而不是整表重排：27 万键 sort 一次 60ms，而且就卡在按键线程上
+                val arr = sortedKeys
+                var lo = 0
+                var hi = arr.size - 1
+                var hit = -1
+                while (lo <= hi) {
+                    val mid = (lo + hi) ushr 1
+                    val c = arr[mid].compareTo(pinyin)
+                    if (c == 0) { hit = mid; break }
+                    if (c < 0) lo = mid + 1 else hi = mid - 1
+                }
+                if (hit < 0) {
+                    @Suppress("UNCHECKED_CAST")
+                    val ns = arr.copyOf(arr.size + 1) as Array<String>
+                    System.arraycopy(arr, 0, ns, 0, lo)
+                    ns[lo] = pinyin
+                    System.arraycopy(arr, lo, ns, lo + 1, arr.size - lo)
+                    sortedKeys = ns
+                }
+                wordCount += 1
+                return
+            }
+            val list = e.words
+            if (list.firstOrNull() == word) return
+            val out = ArrayList<String>(list.size + 1)
+            out.add(word)
+            for (w in list) if (w != word) out.add(w)
+            dict[pinyin] = Entry(e.rank, out.toTypedArray())
         }
-        val list = e.words
-        if (list.firstOrNull() == word) return
-        val out = ArrayList<String>(list.size + 1)
-        out.add(word)
-        for (w in list) if (w != word) out.add(w)
-        dict[pinyin] = Entry(e.rank, out.toTypedArray())
     }
 
     private fun boost(code: String, word: String): Int {
@@ -270,8 +310,8 @@ class PinyinEngine(private val ctx: Context) {
     // ------------------------------------------------------------------ 查询
 
     // 只缓存最近一次查询：候选条每次按键都会重算，重复调用直接命中
-    private var memoKey: String = ""
-    private var memoVal: List<String> = emptyList()
+    @Volatile private var memoKey: String = ""
+    @Volatile private var memoVal: List<String> = emptyList()
 
     fun candidates(input: String, limit: Int = 24, scheme: String = Schemes.QP): List<String> {
         val py = input.lowercase()
@@ -520,6 +560,14 @@ class PinyinEngine(private val ctx: Context) {
     /** 词库规模（设置页/自检用）：key 数、词条数、加载耗时 */
     fun stats(): Triple<Int, Int, Long> = Triple(dict.size, wordCount, loadMs)
 
+    /** 把「码->词」记忆立刻落盘：换输入框 / 服务销毁时调，避免被系统杀时丢掉最近 5 秒的选词 */
+    fun flush() {
+        try {
+            personal?.flush()
+        } catch (_: Throwable) {
+        }
+    }
+
     private companion object {
         const val SYL_MAX = 6
 
@@ -574,6 +622,8 @@ class PinyinEngine(private val ctx: Context) {
             "wei wen weng wo wu xi xia xian xiang xiao xie xin xing xiong xiu xu xuan xue xun ya yan yang " +
             "yao ye yi yin ying yo yong you yu yuan yue yun za zai zan zang zao ze zei zen zeng zha zhai " +
             "zhan zhang zhao zhe zhei zhen zheng zhi zhong zhou zhu zhua zhuai zhuan zhuang zhui zhun " +
-            "zhuo zi zong zou zu zuan zui zun zuo"
+            "zhuo zi zong zou zu zuan zui zun zuo " +
+            /** ü 音节：白霜词库里写 lv/nv/lve/nve（lu 是「路」），缺这四条会让「律师/女儿/考虑/概率」全丢掉简拼 */
+            "lv lve nv nve"
     }
 }

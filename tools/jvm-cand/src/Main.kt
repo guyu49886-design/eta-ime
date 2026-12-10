@@ -7,6 +7,8 @@ import java.io.File
 private val CODES = listOf(
     "bzd", "nh", "wsm", "zmy", "hd", "ms", "ky", "xx",
     "mwt", "qs", "hh", "nn", "nzd", "zm", "bhys", "xkl",
+    // ü 音节回归：这几条以前因为音节表没有 lv/nv 而完全拿不到简拼
+    "ls", "kaolv", "gailv", "nver",
 )
 
 fun main(args: Array<String>) {

@@ -44,4 +44,8 @@ class Personal(@Suppress("UNUSED_PARAMETER") ctx: Context) {
         val picks = HashMap<String, HashMap<String, Long>>()
         var rev = 0
     }
+
+    fun flush() {
+        // 测试桩：落盘是 Android 侧行为，这里只保证 API 对齐
+    }
 }

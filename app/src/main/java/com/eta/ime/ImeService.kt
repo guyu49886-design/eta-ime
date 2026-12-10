@@ -51,6 +51,7 @@ import com.eta.ime.keyboard.Layouts
 import com.eta.ime.keyboard.Palette
 import com.eta.ime.keyboard.SoundFx
 import com.eta.ime.keyboard.Themes
+import com.eta.ime.pinyin.EngineHolder
 import com.eta.ime.pinyin.PinyinEngine
 import com.eta.ime.pinyin.Schemes
 import com.eta.ime.plugin.Plugin
@@ -136,7 +137,7 @@ class ImeService : InputMethodService() {
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(this)
-        pinyin = PinyinEngine(this)
+        pinyin = EngineHolder.of(this)
         promptStore = PromptStore(this)
         personal = Personal(this)
         palette = effectivePalette()
@@ -293,6 +294,8 @@ class ImeService : InputMethodService() {
     override fun onFinishInput() {
         composing.setLength(0)
         candidates.clear()
+        // 换输入框就落盘一次：全靠 5 秒定时器的话，进程被系统杀会丢掉最近的选词记忆
+        if (this::pinyin.isInitialized) runCatching { pinyin.flush() }
         super.onFinishInput()
     }
 
@@ -1418,6 +1421,7 @@ class ImeService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        if (this::pinyin.isInitialized) runCatching { pinyin.flush() }
         runCatching { fx?.release() }
         fx = null
         // 后台线程用完就收；已排队的任务会跑完再退出

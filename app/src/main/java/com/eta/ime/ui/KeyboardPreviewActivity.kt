@@ -19,6 +19,7 @@ import com.eta.ime.keyboard.KeyType
 import com.eta.ime.keyboard.Layouts
 import com.eta.ime.keyboard.Palette
 import com.eta.ime.keyboard.Themes
+import com.eta.ime.pinyin.EngineHolder
 import com.eta.ime.pinyin.PinyinEngine
 import com.eta.ime.pinyin.Schemes
 
@@ -50,7 +51,7 @@ class KeyboardPreviewActivity : Activity() {
         pal = Themes.byId(intent.getStringExtra("theme") ?: prefs.theme)
         scheme = intent.getStringExtra("scheme") ?: prefs.scheme
         Schemes.ensureLoaded(this)
-        engine = PinyinEngine(this)
+        engine = EngineHolder.of(this)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
