@@ -17,6 +17,19 @@ class Prefs(ctx: Context) {
     private fun put(k: String, v: Boolean) = sp.edit().putBoolean(k, v).apply()
     private fun put(k: String, v: Int) = sp.edit().putInt(k, v).apply()
 
+    init {
+        // 1.4.0 起按键音默认打开、震动 15ms，对齐微信输入法的开箱手感。
+        // 只在升级后第一次启动执行一次，之后尊重用户自己的开关。
+        if (!sp.getBoolean("fx_v140_applied", false)) {
+            sp.edit()
+                .putBoolean("sound", true)
+                .putInt("vibrate_ms", 15)
+                .putInt("vibrate_amplitude", 60)
+                .putBoolean("fx_v140_applied", true)
+                .apply()
+        }
+    }
+
     // ---- Eta 后端 ----
     var baseUrl: String
         get() = sp.getString("base_url", "") ?: ""
@@ -72,18 +85,60 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("show_action_bar", true)
         set(v) = put("show_action_bar", v)
 
-    // ---- 反馈 ----
+    // ---- 反馈（触感与音效，口径对齐微信输入法）----
     var vibrate: Boolean
         get() = sp.getBoolean("vibrate", true)
         set(v) = put("vibrate", v)
 
     var sound: Boolean
-        get() = sp.getBoolean("sound", false)
+        get() = sp.getBoolean("sound", true)
         set(v) = put("sound", v)
 
+    /** 按下震动时长，毫秒 */
     var vibrateMs: Int
-        get() = sp.getInt("vibrate_ms", 18)
+        get() = sp.getInt("vibrate_ms", 15)
         set(v) = put("vibrate_ms", v)
+
+    /** 震动强度 1–255，对应 VibrationEffect 的 amplitude */
+    var vibrateAmplitude: Int
+        get() = sp.getInt("vibrate_amplitude", 60)
+        set(v) = put("vibrate_amplitude", v)
+
+    /** 抬起（松手）是否再补一记短震 */
+    var vibrateOnRelease: Boolean
+        get() = sp.getBoolean("vibrate_on_release", false)
+        set(v) = put("vibrate_on_release", v)
+
+    /** 按键音音量 0–100 */
+    var soundVolume: Int
+        get() = sp.getInt("sound_volume", 55)
+        set(v) = put("sound_volume", v)
+
+    /** 音色：warm 温和 / crisp 清脆 / soft 沉闷 */
+    var soundTimbre: String
+        get() = sp.getString("sound_timbre", "warm") ?: "warm"
+        set(v) = put("sound_timbre", v)
+
+    // ---- 按键与布局 ----
+    /** 键帽圆角，dp（微信输入法原值 18px@1080 ≈ 6.5dp） */
+    var keyRadiusDp: Float
+        get() = sp.getFloat("key_radius_dp", 6.5f)
+        set(v) = sp.edit().putFloat("key_radius_dp", v).apply()
+
+    /** 键帽投影高度，dp（原值 2px@1080 ≈ 0.7dp） */
+    var keyShadowDp: Float
+        get() = sp.getFloat("key_shadow_dp", 0.7f)
+        set(v) = sp.edit().putFloat("key_shadow_dp", v).apply()
+
+    /** 26 键下滑动作：none / copy / paste / select_all / undo / emoji / lang */
+    var gestureDownAction: String
+        get() = sp.getString("gesture_down_action", "none") ?: "none"
+        set(v) = put("gesture_down_action", v)
+
+    /** 常用语，一行一条 */
+    var customPhrases: String
+        get() = sp.getString("custom_phrases", "") ?: ""
+        set(v) = put("custom_phrases", v)
 
     // ---- 更新 ----
     var autoCheckUpdate: Boolean

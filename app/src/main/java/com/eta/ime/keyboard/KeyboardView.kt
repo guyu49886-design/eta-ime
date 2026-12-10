@@ -55,12 +55,33 @@ class KeyboardView @JvmOverloads constructor(
 
     /** (被按下的键, 是否长按) */
     var onKey: ((Key, Boolean) -> Unit)? = null
-    var onFeedback: (() -> Unit)? = null
+    /** 按下即回调，带上按键本身，方便区分退格/回车的音效与震动 */
+    var onFeedback: ((Key?) -> Unit)? = null
+
+    /** 键帽圆角，dp。微信输入法 1080 宽下是 18px（≈6.5dp） */
+    var keyRadiusDp: Float = 6.5f
+        set(v) {
+            field = v
+            radius = v * resources.displayMetrics.density
+            invalidate()
+        }
+
+    /** 键帽投影高度，dp。微信输入法原值 2px（≈0.7dp） */
+    var keyShadowDp: Float = 0.7f
+        set(v) {
+            field = v
+            invalidate()
+        }
+
+    /** 26 键下滑动作触发回调，参数是 Prefs.gestureDownAction 的值 */
+    var onSwipeDown: ((String) -> Unit)? = null
 
     private val rects = ArrayList<ArrayList<RectF>>()
     private var pressedRow = -1
     private var pressedCol = -1
     private var popupText: String? = null
+    private var downY = 0f
+    private var swipeFired = false
 
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val typeNormal = Typeface.create("sans-serif", Typeface.NORMAL)
@@ -95,7 +116,7 @@ class KeyboardView @JvmOverloads constructor(
             KeyType.CHAR -> {
                 if (key.popup != null) {
                     popupText = key.popup
-                    onFeedback?.invoke()
+                    onFeedback?.invoke(currentKey())
                     invalidate()
                 }
             }
@@ -116,7 +137,7 @@ class KeyboardView @JvmOverloads constructor(
     init {
         density = resources.displayMetrics.density
         gap = 5f * density
-        radius = 9.5f * density
+        radius = keyRadiusDp * density
         isClickable = true
     }
 
@@ -184,10 +205,11 @@ class KeyboardView @JvmOverloads constructor(
                 val r = rects[ri][ci]
                 val isChar = key.type == KeyType.CHAR
                 val pressed = ri == pressedRow && ci == pressedCol
-                // 键帽底下的投影用「偏移一层的圆角矩形」画：比 shadowLayer 稳，硬件加速下不掉帧
-                keyPaint.color = if (palette.dark) 0x38000000 else 0x14000000
+                // 键帽底下的一层浅影：微信输入法只有 2px（≈0.7dp），够托起键帽又不显脏
+                keyPaint.color = if (palette.dark) 0x3A000000 else 0x14000000
                 canvas.drawRoundRect(
-                    r.left, r.top + dp(1.4f), r.right, r.bottom + dp(1.4f), radius, radius, keyPaint
+                    r.left, r.top + dp(keyShadowDp), r.right, r.bottom + dp(keyShadowDp),
+                    radius, radius, keyPaint
                 )
                 keyPaint.color = when {
                     pressed -> palette.keyPressed
@@ -196,7 +218,7 @@ class KeyboardView @JvmOverloads constructor(
                 }
                 canvas.drawRoundRect(r, radius, radius, keyPaint)
                 strokePaint.color = palette.keyStroke
-                strokePaint.strokeWidth = dp(1f)
+                strokePaint.strokeWidth = dp(0.5f)
                 canvas.drawRoundRect(r, radius, radius, strokePaint)
 
                 val cy = r.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
@@ -225,7 +247,7 @@ class KeyboardView @JvmOverloads constructor(
                             when {
                                 key.label.length > 2 -> 12f
                                 key.type == KeyType.LANG -> 12f
-                                else -> 20f
+                                else -> 22f
                             }
                         )
                         var label = key.label
@@ -287,6 +309,9 @@ class KeyboardView @JvmOverloads constructor(
         return d
     }
 
+    /** 26 键下滑动作，取值同 Prefs.gestureDownAction：none/copy/paste/select_all/undo/emoji/lang */
+    var gestureDownAction: String = "none"
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -294,11 +319,25 @@ class KeyboardView @JvmOverloads constructor(
                 pressedRow = hit.first
                 pressedCol = hit.second
                 popupText = null
-                onFeedback?.invoke()
+                downY = event.y
+                swipeFired = false
+                onFeedback?.invoke(currentKey())
                 invalidate()
                 handler.postDelayed(longPress, 380)
             }
             MotionEvent.ACTION_MOVE -> {
+                // 下滑手势：纵向位移超过 34dp 就吃掉这次按键，改成执行快捷动作
+                if (!swipeFired && gestureDownAction != "none" && event.y - downY > dp(34f)) {
+                    swipeFired = true
+                    handler.removeCallbacks(longPress)
+                    handler.removeCallbacks(repeat)
+                    pressedRow = -1
+                    pressedCol = -1
+                    popupText = null
+                    invalidate()
+                    onSwipeDown?.invoke(gestureDownAction)
+                    return true
+                }
                 val hit = hitTest(event.x, event.y)
                 if (hit != null && (hit.first != pressedRow || hit.second != pressedCol)) {
                     pressedRow = hit.first
@@ -312,6 +351,14 @@ class KeyboardView @JvmOverloads constructor(
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 handler.removeCallbacks(longPress)
                 handler.removeCallbacks(repeat)
+                if (swipeFired) {
+                    swipeFired = false
+                    pressedRow = -1
+                    pressedCol = -1
+                    popupText = null
+                    invalidate()
+                    return true
+                }
                 val key = currentKey()
                 val popup = popupText
                 val wasPressed = pressedRow >= 0

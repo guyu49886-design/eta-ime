@@ -107,6 +107,8 @@ class KeyboardPreviewActivity : Activity() {
 
         kv = KeyboardView(this).apply {
             palette = pal
+            keyRadiusDp = prefs.keyRadiusDp
+            keyShadowDp = prefs.keyShadowDp
             rows = if (Schemes.usesSemicolon(scheme)) Layouts.letters27() else Layouts.letters
             if (Schemes.isShuangpin(scheme) && prefs.showRimeHints) {
                 Schemes.ensureLoaded(this@KeyboardPreviewActivity)

@@ -1,5 +1,6 @@
 package com.eta.ime
 
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -38,6 +39,7 @@ import com.eta.ime.keyboard.EmojiPanel
 import com.eta.ime.keyboard.KeyboardView
 import com.eta.ime.keyboard.Layouts
 import com.eta.ime.keyboard.Palette
+import com.eta.ime.keyboard.SoundFx
 import com.eta.ime.keyboard.Themes
 import com.eta.ime.pinyin.PinyinEngine
 import com.eta.ime.pinyin.Schemes
@@ -59,6 +61,8 @@ class ImeService : InputMethodService() {
     private val composing = StringBuilder()
     private val candidates = ArrayList<String>()
     private var zh = true
+    private var fx: SoundFx? = null
+    private fun sound(): SoundFx = fx ?: SoundFx(this).also { fx = it }
     private var sym = false
     private var shift = false
     /** 当前输入方案：qp 全拼 / flypy / zrm / mspy / sogou / abc / ziguang */
@@ -99,7 +103,7 @@ class ImeService : InputMethodService() {
                     KeyboardView(this@ImeService).apply {
                         this.palette = Themes.byId(prefs.theme)
                         this.rows = Layouts.letters
-                        onFeedback = { feedback() }
+                        onFeedback = { fbKey -> feedback(fbKey) }
                         onKey = { key, long -> handleKey(key, long) }
                     },
                     LinearLayout.LayoutParams(MATCH_PARENT, dp(prefs.keyboardHeightDp))
@@ -133,7 +137,7 @@ class ImeService : InputMethodService() {
             this.palette = this@ImeService.palette
             this.rows = Layouts.letters
             this.zh = this@ImeService.zh
-            onFeedback = { feedback() }
+            onFeedback = { fbKey -> feedback(fbKey) }
             onKey = { key, long -> handleKey(key, long) }
         }
         root.addView(
@@ -188,6 +192,10 @@ class ImeService : InputMethodService() {
     private fun syncKeyboard() {
         keyboard?.let {
             it.palette = palette
+            it.keyRadiusDp = prefs.keyRadiusDp
+            it.keyShadowDp = prefs.keyShadowDp
+            it.gestureDownAction = prefs.gestureDownAction
+            it.onSwipeDown = { act -> handleSwipeDown(act) }
             it.rows = when {
                 sym -> Layouts.symbols
                 zh && Schemes.usesSemicolon(scheme) -> Layouts.letters27()
@@ -624,20 +632,67 @@ class ImeService : InputMethodService() {
 
     // ---------------- 反馈 ----------------
 
-    private fun feedback() {
-        if (prefs.vibrate) {
-            val v = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
-            if (Build.VERSION.SDK_INT >= 26) {
-                v.vibrate(VibrationEffect.createOneShot(prefs.vibrateMs.toLong(), 90))
-            } else {
-                @Suppress("DEPRECATION")
-                v.vibrate(prefs.vibrateMs.toLong())
+    private fun feedback(key: Key? = null) {
+        val kind = when (key?.type) {
+            KeyType.BACKSPACE -> SoundFx.DELETE
+            KeyType.ENTER -> SoundFx.ACTION
+            else -> SoundFx.CLICK
+        }
+        if (prefs.vibrate) vibrate(prefs.vibrateMs, prefs.vibrateAmplitude)
+        if (prefs.sound) sound().play(prefs, kind)
+        if (prefs.vibrate && prefs.vibrateOnRelease) {
+            // 抬起补一记更短更轻的震动，模拟「松手回弹」
+            ui.postDelayed({
+                vibrate(6, (prefs.vibrateAmplitude * 0.45f).toInt().coerceAtLeast(1))
+            }, 55)
+        }
+    }
+
+    private fun vibrate(ms: Int, amp: Int) {
+        val v = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+        if (!v.hasVibrator()) return
+        val dur = ms.toLong().coerceIn(1L, 60L)
+        if (Build.VERSION.SDK_INT >= 26) {
+            v.vibrate(VibrationEffect.createOneShot(dur, amp.coerceIn(1, 255)))
+        } else {
+            @Suppress("DEPRECATION")
+            v.vibrate(dur)
+        }
+    }
+
+    /** 26 键下滑快捷动作：复制 / 粘贴 / 全选 / 撤销 / 表情 / 切中英 */
+    private fun handleSwipeDown(act: String) {
+        val ic = currentInputConnection ?: return
+        when (act) {
+            "copy" -> {
+                val t = runCatching { ic.getSelectedText(0)?.toString() }.getOrNull()
+                if (t.isNullOrEmpty()) {
+                    toast("先选中一段文字再下滑")
+                } else {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("Eta", t))
+                    toast("已复制")
+                }
+            }
+            "paste" -> {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val t = cm?.primaryClip?.takeIf { it.itemCount > 0 }
+                    ?.getItemAt(0)?.coerceToText(this)?.toString()
+                if (t.isNullOrEmpty()) toast("剪贴板是空的") else ic.commitText(t, 1)
+            }
+            "select_all" -> ic.performContextMenuAction(android.R.id.selectAll)
+            "undo" -> ic.performContextMenuAction(android.R.id.undo)
+            "emoji" -> toggleEmoji()
+            "lang" -> {
+                commitRaw(ic)
+                zh = !zh
+                sym = false
+                shift = false
+                syncKeyboard()
+                showActionBar()
             }
         }
-        if (prefs.sound) {
-            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            am?.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD, 0.4f)
-        }
+        feedback()
     }
 
     /** 长按中/英弹出的输入方案选择条 */
@@ -669,6 +724,12 @@ class ImeService : InputMethodService() {
         panel.visibility = if (showing) View.GONE else View.VISIBLE
         keyboard?.visibility = if (showing) View.VISIBLE else View.GONE
         barScroll?.visibility = if (showing) View.VISIBLE else View.GONE
+    }
+
+    override fun onDestroy() {
+        runCatching { fx?.release() }
+        fx = null
+        super.onDestroy()
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()

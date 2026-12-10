@@ -18,8 +18,8 @@ data class Palette(
     val error: Int,
     val dark: Boolean,
 ) {
-    /** 键帽描边：深色主题几乎不可见，浅色主题给一点点边界感 */
-    val keyStroke: Int get() = if (dark) 0x14FFFFFF else 0x14101828
+    /** 键帽描边：微信输入法是「白键 + 极轻投影」，几乎不描边；保留极淡轮廓给深色主题 */
+    val keyStroke: Int get() = if (dark) 0x14FFFFFF else 0x08000000
     /** 双拼键位提示色 */
     val hint: Int get() = if (dark) 0x70FFFFFF else 0x7A101828
     /** 键盘底色到键帽之间的过渡层（候选栏、动作栏底板） */
@@ -28,19 +28,19 @@ data class Palette(
 
 object Themes {
 
-    /** 默认：晴空蓝。冷白底 + 纯白键帽 + 高识别度蓝，白天户外也不糊。 */
+    /** 默认：微信白。浅灰底 + 纯白键帽 + 微信绿，键帽只有一层极轻投影，不做描边。 */
     val COOL = Palette(
         id = "cool",
-        label = "晴空蓝",
-        bg = 0xFFE9EDF5.toInt(),
+        label = "微信白",
+        bg = 0xFFF2F3F5.toInt(),
         key = 0xFFFFFFFF.toInt(),
-        keyFunc = 0xFFDEE4EF.toInt(),
-        keyPressed = 0xFFC7D2E4.toInt(),
-        text = 0xFF141821.toInt(),
-        textMuted = 0xFF5B6472.toInt(),
-        accent = 0xFF2F6BFF.toInt(),
+        keyFunc = 0xFFF7F8FA.toInt(),
+        keyPressed = 0xFFE2E4E8.toInt(),
+        text = 0xFF10141A.toInt(),
+        textMuted = 0xFF7A8089.toInt(),
+        accent = 0xFF07C160.toInt(),
         onAccent = 0xFFFFFFFF.toInt(),
-        error = 0xFFD32F2F.toInt(),
+        error = 0xFFFA5151.toInt(),
         dark = false,
     )
 
@@ -86,8 +86,8 @@ object Themes {
         keyPressed = 0xFF343A46.toInt(),
         text = 0xFFE9ECF3.toInt(),
         textMuted = 0xFF9AA3B2.toInt(),
-        accent = 0xFF7EA6FF.toInt(),
-        onAccent = 0xFF0A0F1A.toInt(),
+        accent = 0xFF07C160.toInt(),
+        onAccent = 0xFFFFFFFF.toInt(),
         error = 0xFFFFB4AB.toInt(),
         dark = true,
     )
@@ -102,8 +102,8 @@ object Themes {
         keyPressed = 0xFF2A2E37.toInt(),
         text = 0xFFF2F4F8.toInt(),
         textMuted = 0xFF98A1B0.toInt(),
-        accent = 0xFF7FA8FF.toInt(),
-        onAccent = 0xFF0A0F1A.toInt(),
+        accent = 0xFF07C160.toInt(),
+        onAccent = 0xFFFFFFFF.toInt(),
         error = 0xFFFFB4AB.toInt(),
         dark = true,
     )

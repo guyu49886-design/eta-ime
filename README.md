@@ -10,11 +10,21 @@
 
 ![应用图标](docs/icon-preview.png)
 
-![晴空蓝（默认）](docs/screenshots/keyboard-cool.png)
+![微信白（默认）：纯白键帽 + 6.5dp 圆角 + 0.7dp 浅影 + 微信绿](docs/screenshots/keyboard-wetype.png)
 
 ![打一个 i：候选 12 个，首候选实心胶囊；键帽底部是韵母提示](docs/screenshots/keyboard-candidates.png)
 
 ![设置页：一级大字号入口 + 底部液态玻璃 Dock](docs/screenshots/settings-home.png)
+
+![触感与音效：时长/强度/抬起反馈，音效音量与音色，可试听](docs/screenshots/settings-feel.png)
+
+![按键与候选：圆角、投影按 0.1dp 调，键盘高度单独一页](docs/screenshots/settings-keys.png)
+
+![数据页：内置词库统计 / 常用语 / 备份与恢复](docs/screenshots/settings-data.png)
+
+![内置词库统计：词条数与体积，全部本机](docs/screenshots/settings-dict.png)
+
+![常用语：一行一条，点条目即删](docs/screenshots/settings-phrases.png)
 
 ![外观页：切 Tab 时药丸在两项之间滑动，宽度也跟着变](docs/screenshots/settings-look.png)
 
@@ -22,7 +32,7 @@
 
 ![深灰主题：Dock 换成 #1A1E24 半透明胶囊 + 纯黑投影](docs/screenshots/settings-dark.png)
 
-> 以上截图取自 v1.3.0 实机渲染（1200×2670 虚拟屏，晴空蓝 / 深灰主题，小鹤双拼）。`docs/screenshots/` 里只保留当前版本外观，旧的 1.0.0 与 1.2.0 早期截图已删除。
+> 以上截图取自 v1.4.0 实机渲染（1200×2670 虚拟屏，微信白 / 深灰主题，小鹤双拼）。`docs/screenshots/` 里只保留当前版本外观，旧的 1.0.0–1.3.0 早期截图已删除。
 
 ---
 
@@ -212,6 +222,18 @@ bash tools/make_keystore.sh   # 生成 keystore/eta-ime.jks + 随机口令 passw
 - 不支持 Anthropic / Gemini 原生协议；不支持多用户/工作资料
 - 虚拟显示下系统不会把输入法挂上去（`mBoundToMethod=false`），所以自动化验证走的是「键盘外观预览」页（同一套 `KeyboardView` / `Layouts` / `Palette` / `PinyinEngine`）；虚拟屏号会变（本机实测从 40 变成 41），用 `dumpsys display | grep mDisplayId` 现查再 `am start --display <id>`
 ## 10. 变更记录
+
+### 1.4.0
+- **动效**：Dock 药丸改成 420ms「缓入缓出 + 落位前 5% 回弹」，途中横向抻长 12%；页面切换新页淡入 + 上浮 30dp + 0.985→1 微缩放，旧页同步淡出；开关 300ms，圆钮横向拉伸 34%、纵向压扁 6%，轨道从左往右灌进绿色
+- 全部动效走自驱动 `Ticker`（`Choreographer.FrameCallback`），不受系统「动画时长缩放」影响
+- **修**：1.3.0 的包实际没装机（`versionCode=4`），这一版把动效真正带上设备（`versionCode=5`）
+- **修**：targetSdk 36 下预测式返回会绕过 `onBackPressed`，导致二级页按 Back 直接退出；改为 `OnBackInvokedDispatcher` 注册回调，二级页 → 回 Tab0 → 退出三层恢复
+- **键盘换成微信输入法风格**：底 `#F2F3F5`、纯白键帽、功能键 `#F7F8FA`、按下 `#E2E4E8`、主色微信绿 `#07C160`；键帽圆角 6.5dp（原 9.5dp）、投影 0.7dp（原 1.4dp）、描边降到近乎不可见、键名 22dp
+- **按键音**：自研合成三个短音（6 / 15 / 19ms，44.1kHz 单声道，峰值 -5dBFS，低频 + 1.5ms 触点瞬态），`SoundPool` 播放，音量 0–100%、三种音色（温和 / 清脆 / 沉闷），默认开
+- **震动**：时长 5–40ms、强度 10–255（`VibrationEffect` amplitude）、可选抬起补震，默认 15ms / 60
+- **设置 IA 按 WeType-Tool 重排**：输入 / 外观 / 数据 / 连接；新增「触感与音效」「按键手势」「按键与候选」「内置词库」「常用语」「备份与恢复」
+- **26 键下滑动作**：复制 / 粘贴 / 全选 / 撤销 / 表情 / 切中英，纵向滑出 34dp 触发，横滑仍走选词
+- 备份：整份配置导出 `eta-ime-backup.json`（含主题、方案、键高、触感音效、手势、常用语），可一键恢复
 
 ### 1.3.0
 - **设置页整体重做**：一级页面只留大字号入口行（21sp 标题 + 13sp 副值 + `›`），点进去才是选择器／开关／滑杆；标题区统一成「mono 小标 + 34sp 粗标题 + 34×4dp 主题色短线」
