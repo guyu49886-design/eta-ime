@@ -77,7 +77,7 @@ def main():
             f = int(parts[1])
         except ValueError:
             continue
-        if not (1 <= len(w) <= 4):
+        if not (1 <= len(w) <= 5):
             continue
         if not all("\u4e00" <= c <= "\u9fa5" for c in w):
             continue
@@ -92,7 +92,7 @@ def main():
     iorder = []
     order = []
     taken = 0
-    MAX_WORDS = 60000
+    MAX_WORDS = 120000
     for f, w in words:
         seq = []
         ok = True

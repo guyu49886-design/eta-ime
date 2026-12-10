@@ -26,6 +26,7 @@ import android.widget.Toast
 import com.eta.ime.ai.EtaClient
 import com.eta.ime.crash.CrashLogger
 import com.eta.ime.data.Prefs
+import com.eta.ime.pinyin.Schemes
 import com.eta.ime.keyboard.Themes
 import com.eta.ime.update.Updater
 import java.io.File
@@ -169,6 +170,43 @@ class SettingsActivity : Activity() {
 
     private fun buildAppearanceCard() {
         val c = card("外观")
+        c.addView(label("输入方案"))
+        val schemeChips = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            // 七种方案一行放不下，包两层流式排布
+        }
+        fun addSchemeChips(row: LinearLayout, items: List<Pair<String, String>>) {
+            items.forEach { (id, name) ->
+                val on = prefs.scheme == id
+                val t = text(name, 13, if (on) Color.WHITE else fg)
+                t.gravity = Gravity.CENTER
+                t.setPadding(dp(11), dp(7), dp(11), dp(7))
+                t.background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(if (on) accent else cardColor)
+                    if (!on) setStroke(dp(1), 0x22000000)
+                }
+                t.setOnClickListener {
+                    prefs.scheme = id
+                    recreate()
+                }
+                row.addView(t, LinearLayout.LayoutParams(WRAP, WRAP).also { it.marginEnd = dp(6) })
+            }
+        }
+        val all = Schemes.LIST
+        addSchemeChips(schemeChips, all.take(4))
+        c.addView(schemeChips)
+        val schemeChips2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(6), 0, 0)
+        }
+        addSchemeChips(schemeChips2, all.drop(4))
+        c.addView(schemeChips2)
+        c.addView(
+            text("双拼下点中/英键上方的「中/英」是切中英，长按它可以直接换方案；微软/搜狗/紫光的 ing 在分号键上。", 12, muted)
+                .apply { setPadding(0, dp(8), 0, 0) }
+        )
+
         c.addView(label("主题"))
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         Themes.all.forEach { theme ->

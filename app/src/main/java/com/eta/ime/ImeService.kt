@@ -39,6 +39,7 @@ import com.eta.ime.keyboard.Layouts
 import com.eta.ime.keyboard.Palette
 import com.eta.ime.keyboard.Themes
 import com.eta.ime.pinyin.PinyinEngine
+import com.eta.ime.pinyin.Schemes
 import com.eta.ime.ui.SettingsActivity
 
 /**
@@ -59,6 +60,8 @@ class ImeService : InputMethodService() {
     private var zh = true
     private var sym = false
     private var shift = false
+    /** 当前输入方案：qp 全拼 / flypy / zrm / mspy / sogou / abc / ziguang */
+    private var scheme = Schemes.QP
 
     private var pendingResult: String? = null
     private var emojiPanel: LinearLayout? = null
@@ -74,6 +77,8 @@ class ImeService : InputMethodService() {
         prefs = Prefs(this)
         pinyin = PinyinEngine(this)
         palette = Themes.byId(prefs.theme)
+        scheme = prefs.scheme
+        Schemes.ensureLoaded(this)
         if (!prefs.configured) {
             EtaClient.loadSidecar(this, prefs)
             prefs.firstRun = false
@@ -148,6 +153,7 @@ class ImeService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         palette = Themes.byId(prefs.theme)
+        scheme = prefs.scheme
         composing.setLength(0)
         candidates.clear()
         sym = false
@@ -178,7 +184,11 @@ class ImeService : InputMethodService() {
     private fun syncKeyboard() {
         keyboard?.let {
             it.palette = palette
-            it.rows = if (sym) Layouts.symbols else Layouts.letters
+            it.rows = when {
+                sym -> Layouts.symbols
+                zh && Schemes.usesSemicolon(scheme) -> Layouts.letters27()
+                else -> Layouts.letters
+            }
             it.zh = zh
             it.shift = shift
         }
@@ -201,6 +211,12 @@ class ImeService : InputMethodService() {
                 syncKeyboard()
             }
             KeyType.LANG -> {
+                if (long) {
+                    // 长按中/英：直接切输入方案（全拼 / 六种双拼）
+                    commitRaw(ic)
+                    showSchemePicker()
+                    return
+                }
                 commitRaw(ic)
                 zh = !zh
                 sym = false
@@ -245,9 +261,10 @@ class ImeService : InputMethodService() {
     private fun typeChar(ic: InputConnection, raw: String) {
         val ch = raw.firstOrNull() ?: return
         if (zh && !sym) {
-            if (ch in 'a'..'z') {
+            // 微软/搜狗/紫光双拼把 ing 放在 `;` 上，中文态要让分号进编码流
+            if (ch in 'a'..'z' || (ch == ';' && Schemes.usesSemicolon(scheme))) {
                 // 中文模式下的 Shift = 临时打一个大写英文（打完自动复位），和 iOS/主流输入法一致
-                if (shift) {
+                if (shift && ch in 'a'..'z') {
                     commitRaw(ic)
                     shift = false
                     syncKeyboard()
@@ -405,7 +422,7 @@ class ImeService : InputMethodService() {
         val b = bar ?: return
         clearBar()
         candidates.clear()
-        candidates.addAll(pinyin.candidates(composing.toString()))
+        candidates.addAll(pinyin.candidates(composing.toString(), 24, scheme))
         if (candidates.isEmpty()) {
             showActionBar()
             return
@@ -576,6 +593,29 @@ class ImeService : InputMethodService() {
             val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             am?.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD, 0.4f)
         }
+    }
+
+    /** 长按中/英弹出的输入方案选择条 */
+    private fun showSchemePicker() {
+        val b = bar ?: return
+        clearBar()
+        b.addView(chip("输入方案", Color.TRANSPARENT, palette.textMuted, null))
+        Schemes.LIST.forEach { (id, name) ->
+            val on = id == scheme
+            b.addView(
+                chip(
+                    name,
+                    if (on) palette.accent else Color.TRANSPARENT,
+                    if (on) palette.onAccent else palette.text
+                ) {
+                    scheme = id
+                    prefs.scheme = id
+                    syncKeyboard()
+                    showActionBar()
+                }
+            )
+        }
+        b.addView(chip("✕", Color.TRANSPARENT, palette.textMuted) { showActionBar() })
     }
 
     private fun toggleEmoji() {

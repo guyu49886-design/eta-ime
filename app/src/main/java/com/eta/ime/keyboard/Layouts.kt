@@ -19,8 +19,7 @@ object Layouts {
 
     private fun c(s: String, popup: String? = null) = Key(s, KeyType.CHAR, 1f, 0, popup)
 
-    val letters = listOf(
-        listOf(
+    val letters = listOf(        listOf(
             c("q"), c("w"), c("e"), c("r"), c("t"), c("y"), c("u"), c("i"), c("o"), c("p")
         ),
         listOf(
@@ -64,4 +63,16 @@ object Layouts {
             Key(type = KeyType.ENTER, icon = R.drawable.ic_enter, weight = 1.3f)
         )
     )
+
+    /**
+     * 27 键排布：微软 / 搜狗 / 紫光双拼把 ing 放在 `;` 上，
+     * 中文态在第二行 L 右侧补一个分号键（切回英文或全拼时仍是标准 26 键）。
+     */
+    fun letters27(): List<List<Key>> {
+        val rows = ArrayList<List<Key>>(4)
+        letters.forEachIndexed { i, row ->
+            rows.add(if (i == 1) row + Key(";", KeyType.CHAR, 1f, 0, null) else row)
+        }
+        return rows
+    }
 }

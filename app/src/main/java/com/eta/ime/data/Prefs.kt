@@ -54,6 +54,11 @@ class Prefs(ctx: Context) {
         get() = sp.getString("theme", "cool") ?: "cool"
         set(v) = put("theme", v)
 
+    /** 输入方案：qp 全拼 / flypy 小鹤 / zrm 自然码 / mspy 微软 / sogou 搜狗 / abc / ziguang */
+    var scheme: String
+        get() = sp.getString("input_scheme", "qp") ?: "qp"
+        set(v) = put("input_scheme", v)
+
     var keyboardHeightDp: Int
         get() = sp.getInt("keyboard_height_dp", 268)
         set(v) = put("keyboard_height_dp", v)

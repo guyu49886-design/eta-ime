@@ -20,6 +20,7 @@ import com.eta.ime.keyboard.Layouts
 import com.eta.ime.keyboard.Palette
 import com.eta.ime.keyboard.Themes
 import com.eta.ime.pinyin.PinyinEngine
+import com.eta.ime.pinyin.Schemes
 
 /**
  * 键盘外观预览：铺出真正上屏用的 KeyboardView（同一套 Layouts / Palette / 词库），
@@ -35,6 +36,7 @@ class KeyboardPreviewActivity : Activity() {
     private lateinit var engine: PinyinEngine
     private lateinit var rootView: LinearLayout
     private var emojiPanel: EmojiPanel? = null
+    private var scheme = "qp"
     private var shotTop: android.view.View? = null
 
     private var shift = false
@@ -46,6 +48,8 @@ class KeyboardPreviewActivity : Activity() {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
         pal = Themes.byId(intent.getStringExtra("theme") ?: prefs.theme)
+        scheme = intent.getStringExtra("scheme") ?: prefs.scheme
+        Schemes.ensureLoaded(this)
         engine = PinyinEngine(this)
 
         val root = LinearLayout(this).apply {
@@ -103,7 +107,7 @@ class KeyboardPreviewActivity : Activity() {
 
         kv = KeyboardView(this).apply {
             palette = pal
-            rows = Layouts.letters
+            rows = if (Schemes.usesSemicolon(scheme)) Layouts.letters27() else Layouts.letters
             this.shift = false
             onFeedback = { }
             onKey = { key, _ -> onKey(key.type, key.label) }
@@ -165,7 +169,10 @@ class KeyboardPreviewActivity : Activity() {
             }
             KeyType.ENTER -> typed.append('\n')
             KeyType.SYM -> { sym = true; kv.rows = Layouts.symbols }
-            KeyType.ABC -> { sym = false; kv.rows = Layouts.letters }
+            KeyType.ABC -> {
+                sym = false
+                kv.rows = if (Schemes.usesSemicolon(scheme)) Layouts.letters27() else Layouts.letters
+            }
             KeyType.LANG -> typed.append("［中/英］")
             KeyType.AI -> typed.append("［AI］")
             KeyType.EMOJI -> toggleEmoji()
@@ -213,7 +220,7 @@ class KeyboardPreviewActivity : Activity() {
         candRow.removeAllViews()
         val py = pinyin.toString()
         if (py.isEmpty()) return
-        val list = engine.candidates(py, 12)
+        val list = engine.candidates(py, 12, scheme)
         if (list.isEmpty()) {
             candRow.addView(chip("${py}（无候选）", pal.textMuted, Color.TRANSPARENT, 4))
             return
