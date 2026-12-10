@@ -1,4 +1,4 @@
-# 交接文档 · Eta 输入法（1.5.2 收尾）
+# 交接文档 · Eta 输入法（1.5.3 收尾）
 
 > 写于 2026-12-10 18:5x（设备本地时间），交接给「下一个窗口」的 AI 或本人。
 > 读这一份就能接着干，不需要回溯聊天记录。
@@ -9,11 +9,11 @@
 
 ## 0. 一句话现状
 
-1.5.2 已编译并装到设备（`com.eta.ime`，versionCode 8 / versionName 1.5.2，APK 4,553,014 B），**未 commit、未发版、未推 GitHub**。
-1.5.2 的核心是**整库替换**：内置词库从「微信输入法解出来的 4.00MB 库」换成**白霜拼音（gaboolic/rime-frost）重统计库**——`assets/pinyin.txt` 6.51MB / 274,486 键 / 352,458 词条，仍在用户定的 10MB 上限内。
-真机已验证（默认输入法已生效，IME 窗口 package=com.eta.ime）：`bzd`→不知道（首位）、`lv`→率/绿（ü 双写生效）、`lu`→路、选「陆」后再敲 `lu`→「陆」置顶。
-已知代价：进程 PSS 113.3MB（旧库基线 52.9MB），Java Heap Alloc 48MB；设备总 RAM 15.4GB、Free 6.3GB，暂无 OOM 风险，但换小内存机要重估。
-**仍没做的**：1.5.2 未提交；全量 bug 检测（按钮/记忆/字库异常/异常路径）尚未跑第二轮；候选栏按小布（`#d9000000` 字色 + 白底圆角 6dp 首项）仍未落地。
+1.5.3 已装机（`com.eta.ime`，versionCode 9 / versionName 1.5.3，APK 4,553,014 B）**并已推送 GitHub**：`5370f71..638721d main -> main`，远端 main = `638721dc4da3f35bbe9ee57b38b9ad10be77bea5`，仓库 https://github.com/guyu49886-design/eta-ime （public，未发 Release）。
+词库是白霜拼音（rime-frost）重统计库：6.51MB / 274,486 键 / 352,458 词条，用户定的 10MB 上限内。
+1.5.3 = 1.5.2（换库）+ 一次静态全量检测后的修复：词库单例（预览页不再 new 第二份）、加载竞态、ü 音节简拼、记忆落盘、HashMap 预分配。
+JVM 桩（真实引擎 + 真实词库）20 码全对，加载 887ms，简拼索引 269,303 → 273,831（补回律师/女儿/考虑/概率）。
+**未做的**：真机复验 1.5.3 的 bzd（上一轮敲键时前台被微信抢走，为避免污染用户正在编辑的内容已中止）；候选栏小布样式；静态检测里 B1–B8 与若干 C 类（清单见 §7.2）。
 
 ---
 
@@ -204,14 +204,43 @@ python3 tools/sim_cand.py --batch               # 纯 Python 复刻，秒回
 
 ## 7. 未决问题（按优先级，带依据）
 
-1. **回车不触发 IME action**：`KeyboardView` 只把 ENTER 的**文字**按 `imeOptions` 改了，`ImeService` 仍发 `KEYCODE_ENTER`。要真触发「发送/搜索」得在 `handleKey` 里对 ENTER 走 `performEditorAction`。改动点：`ImeService.handleKey()`。风险：多行输入框（`IME_FLAG_NO_ENTER_ACTION` / MULTI_LINE）必须仍然发换行，判断逻辑在 `KeyboardView.enterLabel()` 里已有，可复用。
-2. **顶栏「九宫格」「手写」没有引擎**：按钮能点，动作落到 `onToolbarAction` 的对应编号，但 ImeService 里没有对应面板实现，等于空按钮。要么补面板，要么把这两个键映射到别的动作（如表情 / 剪贴板）。
-3. **无真实模糊**：Dock 是「高不透明度白 + 描边 + 投影」，不是 RenderEffect 模糊。想要 iOS 那种磨砂得 API 31+ `RenderEffect.createBlurEffect` 自己画 bitmap，工程里目前刻意没引。
-4. **预览页点不了键**：`KeyboardPreviewActivity` 的窗口坐标系与 AX 注入不一致（AX 报的是 3600 宽的窗口空间），所以「点键试打字」在预览页不可用。真要测候选得走真机 IME。
-5. **`LEGACY_SAMPLES` 是手工滚动列表**：以后每次改内置 Skill 默认正文，必须把被替换的旧默认整体挪进 `LEGACY_SAMPLES`，否则老用户拿不到新默认。无测试能强制，属约定。
-6. **`tools/data/wetype_words.txt` 未跟踪且未 ignore**：`git add -A` 会把 3MB 提交进去。是入库（构建期数据）还是 ignore（用 `extract_wetype.py` 现抽），需要用户定。
+### 7.1 体验·功能缺口
+1. **九宫格与手写仍是空按钮**：LookTab 已灰掉九宫格入口，FuncTab 点它只 toast「后续版本提供」。要么补面板，要么把这两个键映射到已实现的动作。
+2. **下滑 undo 依赖 `performContextMenuAction(android.R.id.undo)`**：多数 app 不实现，表现为无响应。
+3. **候选栏未按小布做**：规格已从 APK 扒出（字色 `#d9000000`、选中 `#0066ff`、首项白底圆角 6dp、候选区背景白圆角 8dp、分隔斜杠 `#42000000`、`text_style_candidates` 无 fontPadding 垂直居中），当前 `candChip` 是自研一套（主项 accent 底 + onAccent 字）。
+4. **无真实模糊**：Dock 是「高不透明白 + 描边 + 投影」，不是 RenderEffect 模糊（刻意不引 API31+）。
+5. **`personal.json` 两条裸串残留**（`gungg`、`wcaim`）：旧版 learnFromCode 的污染，当前代码已加防护，存量未清。
+6. **1.5.3 真机未复验候选**：上一轮敲键时前台被微信抢走（用户正在编辑群名），按用户要求不再操作屏幕，bzd/ls 真机复验留到用户方便时。逻辑侧由 JVM 桩（真实源码 + 真实词库）覆盖。
+
+### 7.2 静态全量检测：已修（1.5.3）
+- **A1** `ready` 早于 `buildInitials` 发布 + `learn()` 插新键与迭代 `dict.keys` 并发 → `ConcurrentModificationException` 整进程崩。改：`dictLock` 保护 + 快照迭代 + `learn()` 二分插入（顺带把「27 万键全排序 60ms」从上屏线程挪掉）。
+- **A2** `loadDict()` 尾部 `dict.keys.toTypedArray()` 在 try 外，OOM 后 `ready` 永假、`awaitReady` 每键阻塞 4 秒。改：全部纳入 try，加 `failed` 标志，`awaitReady` 两轮后直接返回空候选。
+- **A3** `KeyboardPreviewActivity` new 第二份 `PinyinEngine`（同进程两份 6.5MB 词库，PSS 翻倍的直接原因）。改：新增 `pinyin/EngineHolder.kt` 进程内单例，`ImeService` 与预览页都走它。
+- **B6** 音节表缺 `lv/nv/lve/nve` → 律师/女儿/考虑/概率等 **5,183 个键完全没有简拼**。改：音节表补四条；简拼索引 269,303 → **273,831**；JVM 实测 `kaolv`→考虑、`gailv`→概率、`nver`→女儿。
+- **B9** `onFinishInput/onDestroy` 从不落盘（只靠 5 秒定时器，进程被杀丢最近 5 秒选词）。改：`PinyinEngine.flush()`，两处生命周期调用。
+- **C1/C4** `HashMap(1 shl 18)` 装不下 274,486 键必触发扩容 → `1 shl 19`（加载 1155ms → **887ms**）；`sortedKeys/initCodes/initKeys/memoKey/memoVal` 加 `@Volatile`。
+
+### 7.3 静态全量检测：未修（下一轮按序做）
+| 编号 | 位置 | 事实 | 建议 |
+|---|---|---|---|
+| B1 | `PinyinEngine.learn()` | 主表仍可写（已加锁），用户词没有单独一层 | 用户词单独 `userLayer`，主表只读 |
+| B2 | `PinyinEngine` 兜底 / `ImeService:518` | 无候选时把裸拼音串当候选上屏；`learnFromCode` 按「等长全字母」误杀 `cu`→`CU` 这类正确词 | 候选加 `isRaw` 标记，别用字符串比对 |
+| B3 | `ImeService.cacheClipboard()` | 每次输入框获焦都在主线程做 ContentResolver 查询 + 最多 20×2000 字 prefs 重写 | 丢 io 线程；剪贴板历史落文件 |
+| B4 | `Personal.mark()/flush()` | 每个按键都 `dirty++`，20 键触发一次整份 JSON 落盘；快照深拷贝在锁内 | 只让选词/上屏进 dirty；改增量写 |
+| B5 | `ImeService.renderCandidates()` | 每次按键重建 24 个 TextView + 24 个 GradientDrawable | 候选池复用，只改文字与显隐 |
+| B7 | `collectInitials()` / `prefixKeys()` | 简拼前缀只取前 400 / 600 条，`zz` 冲突 386 键会被截断 | 按 rank 预排序或分页游标 |
+| B8 | `ImeService.runPrompt()` | 每请求一条裸 Thread，取消只改序号不中断连接，服务销毁后回调仍摸 View | 单线程池 + `isDestroyed` 检查 |
+| C | 多处 | `EtaClient:161` `readText()` 无上限；`showResult` 不截断；`hidePanel` 不恢复键盘可见性；`letters27()` 每次新建 List；`Personal.wordBoost()` 死代码；`topFor` 同毫秒退化 | 见静态检测报告原文 |
+
+### 7.4 内存优化路线（单实例 69.69MB → ~17MB，进程峰值 113MB → 60MB 量级）
+- Step 0 ✅ 已完成：`EngineHolder` 单例（消掉预览页第二实例，峰值直接 −69.7MB 量级）。
+- Step 1 扁平化键表：`keyBlob: CharArray`(5.49MB) + `keyOff: IntArray`(1.10MB) + `wordBlob: CharArray`(2.11MB) + `wordOff: IntArray`(1.35MB) + `keyWordStart: IntArray`(1.10MB)；`dict[code]` 换 `indexOfKey(code)`（对 keyBlob 二分，不分配 substring），只在要显示的 ≤24 条上 `new String(wordBlob, off, len)`。JVM 实测 54.91 → **14.91MB**。
+- Step 2 简拼索引打包：首字母串只有 `[a-z]`，每键打包进 `IntArray`（5bit×6），`initKeys` 用 keyBlob 下标；16.4MB → ~2MB，顺带省掉加载期 150 万次小对象分配。
+- Step 3 `learn()` 单独用户层（顺带消掉 B1、A1 残留）。
+- Step 4 词库侧：`len>16 且单候选` 的 13,403 键（258,197 字符）几乎不可能被输入，可在 `merge_frost.py` 加「超长键必须多候选」再裁。
 
 ---
+
 
 ## 8. 环境坑（踩过的，别再踩）
 
@@ -228,20 +257,25 @@ python3 tools/sim_cand.py --batch               # 纯 Python 复刻，秒回
 | `ime set com.eta.ime/.ImeService` 返回成功，但键盘还是上一个输入法（本机是被小米输入法 `com.xiaomi.type` 占着） | 先 `am force-stop com.xiaomi.type`（必要时连同当前 IME 一起 `force-stop com.eta.ime`），再 `ime set`，然后 `dumpsys window windows \| grep -A3 "u0 InputMethod}"` 确认 `package=com.eta.ime`；只看 `settings get secure default_input_method` 会误判 |
 | 无障碍 `tap` 在 IME 窗口上经常不生效（`screen_changed=false`，focus 报 systemui，甚至跳到别的 app） | 改用 root `input tap X Y`（真实屏幕像素）。1200×2670、键区 y=1777–2670 时实测：Q 行 y≈2144、A 行 y≈2260、Z 行 y≈2427、底行 y≈2594；A 行键中心 x≈71+126.5i，Z 行 x≈68.5+127.5i |
 | 想清空输入框重测候选 | `type_text(index=EditText, text="")` 必须**紧接在一次 `observe_screen` 之后**，否则报 `STALE_WINDOW` / `IDENTITY_CHANGED` |
+| `git push` 传 9.7MB pack 报 `RPC failed; curl 65 Recv failure` / `unable to rewind rpc post data` | `git config http.postBuffer 1048576000`、`http.version HTTP/1.1`，再 `git repack -adf --window=250`；本次这样一次通过（约 3.5 min）。顺便：`pm install` 后看不清是否真重编，用 `unzip -p x.apk classes.dex | grep -ac "Lcom/eta/ime/pinyin/EngineHolder;"` 验（APK 大小可能一模一样） |
+| `ime set` 后 IME 窗口仍不是 Eta | 不只小米输入法会抢，**微信输入法 `com.tencent.wetype` 也会**：`am force-stop com.xiaomi.type; am force-stop com.tencent.wetype; am force-stop com.eta.ime` 再 `ime set`，然后 `dumpsys window windows | grep -A3 "u0 InputMethod}"` 看 `package=` |
+| 想键盘验证但不想动屏幕 | 用户明确要求「不要动我的屏幕」时，只用 `input tap` 之外的路径：JVM 桩（真实源码 + 真实词库）覆盖逻辑；候选外观类改动留到用户在场时再截图 |
 
 ---
 
 ## 9. 关键数据快照
 
-- APK：`build/EtaIME-1.5.2-release.apk`，4,553,014 B；versionCode 8 / versionName 1.5.2（1.5.1 的 2,988,342 B 已作废）
+- APK：`build/EtaIME-1.5.3-release.apk`，4,553,014 B；versionCode 9 / versionName 1.5.3（1.5.2 同尺寸，靠 `classes.dex` 内含 `Lcom/eta/ime/pinyin/EngineHolder;` 判定新代码确实入包）
 - 签名：DN `CN=EtaIME (personal build), OU=Personal, O=etaimelab, C=CN`；证书 SHA-256 `a323884958a375c6f8ffcb97b02c5914298811f17395a84e677cb1ce10813b29`
 - 词库：`assets/pinyin.txt` 6,822,999 B / 274,486 键 / 352,458 词条；`assets/shuangpin.txt` 33,133 B / 2,580 行
 - 词库来源：白霜拼音 `gaboolic/rime-frost`（base 9.9MB + ext 7.7MB + 8105 + others + corrections），源文件在 `tools/data/rime-frost/`（gitignore）
 - 词库生成：`tools/merge_frost.py`，常量 `KEY_MIN=15`（整键最高权重低于此值丢弃）/ `CAP=16`（每键上限）/ `EXT_MIN=20`（ext 单词下限）/ `MAX_WORD_LEN=12`；另做 ü 双写（`lv/nv` → 同时写 `lu/nu` 键），产生 4,895 个 (键,词) 组合
 - 性能：JVM 桩加载 1,155ms（initials 533ms，旧库 757ms）；真机首屏候选 0–5ms
-- 内存（真机 `dumpsys meminfo com.eta.ime`）：TOTAL PSS 113,312 KB / Dalvik Heap Alloc 48,248 KB / Heap Size 146,552 KB（旧库 23.6 万词条时 52.9MB / 17.4MB）
+- 内存（真机 `dumpsys meminfo com.eta.ime`，1.5.2 单实例实测）：TOTAL PSS 113,312 KB / Dalvik Heap Alloc 48,248 KB / Heap Size 146,552 KB（旧库 23.6 万词条时 52.9MB / 17.4MB）
+- 内存账（JVM 实测，等价 ART 压缩指针）：单实例结构占用 69.69MB = dict 54.91 + 简拼索引 14.79；同结构跑旧词库是 42.73MB。1.5.3 已修掉「预览页第二实例」，剩余优化见 §7.3
 - 设备状态：默认输入法 = `com.eta.ime/.ImeService`，`dumpsys window windows` 的 InputMethod 窗口 package 已是 `com.eta.ime`（键区 y=1777–2670）
-- Git：仓库 `/workspace/eta-ime`，1.5.2 改动**尚未提交**；`tools/data/` 已进 .gitignore
+- Git：仓库 `/workspace/eta-ime`，HEAD = `638721d`，工作区干净；远端 https://github.com/guyu49886-design/eta-ime main = `638721d`；`tools/data/`（116MB 微信数据层 + 白霜源文件）已进 .gitignore
+- 推送要点：9.7MB pack 走 git over HTTPS 会 `RPC failed; curl 65`，先 `git config http.postBuffer 1048576000` + `http.version HTTP/1.1` + `git repack -adf --window=250` 后一次成功（约 3.5 分钟）
 
 ---
 
@@ -254,16 +288,19 @@ python3 tools/sim_cand.py --batch               # 纯 Python 复刻，秒回
 5. **示例 Skill 升级只升级「没被用户改过」的文件**：逐字比对 legacy 常量，用户改过的一个字节都不动。
 6. **词库改搬白霜（rime-frost），不再搬微信**：微信的词与规则核心在 35.7MB 的 `libwxhld.so` + 自研容器里（`bwcn.bin` 变列宽记录、`lmcn.bin` 分块非明文、`cell_dict.n7k.zh` 纯 md5），JNI 直连会带进双引擎冲突与体积翻倍；白霜是公开语料重统计的简体词库，可离线生成、体积可控。已实测微信独有短词 101,216 个多为地名碎片/口语残片（`盛水湾`/`来宏村`/`奶爹`/`西大坝`），故不并入。
 7. **ü 双写而不是改拼音口径**：白霜只有 `lv/nv`，微信原库只有 `lu/nu`（ü 全写 u）。为两种打法都能出「绿」，生成时同时写 `lv/nv` 与 `lu/nu` 键（4,895 个 (键,词) 组合，体积增加可忽略）。
+8. **引擎进程内单例，不给预览页第二份**：词库 6.5MB 解析后是 69.7MB 堆结构，任何「为了预览再 new 一个」的写法都会让 PSS 翻倍。所有构造点走 `EngineHolder.of(ctx)`，预览页用 applicationContext。
+9. **简拼索引保留「一条切法」而不是全切法**：每个键只存最长音节优先的那一条首字母串，`xian` 只出 `x` 不出 `xa`。代价是少量歧义打法打不到，收益是索引从 40MB 级降到 14.8MB；需要更多切法时靠「首字母前缀」层兜（`sms` → 什么时候）。
+10. **不做 JNI 搬微信引擎**：微信的规则在 35.7MB so + 自研容器里，接进来等于双引擎 + 体积翻倍 + 行为不可控；白霜可离线生成、体积可控、口径可解释。
 
 ---
 
 ## 11. 交接卡（五行版）
 
 ```
-## 交接 ｜ Eta 输入法 1.5.2 收尾 ｜ 2026-12-10 22:1x
-目标：词库换白霜并控制 ≤10MB，装机验证可用；随后做全量 bug 检测
-已完成（证据）：build/EtaIME-1.5.2-release.apk 4,553,014 B / versionCode 8 装机 Success；真机 bzd→不知道（首位）、lv→率/绿、lu→路、选「陆」后再敲 lu→置顶；jvm-cand 16 码首屏全对（加载 1155ms）；词库 274,486 键 / 352,458 词 / 6.51MB；IME 窗口已确认是 com.eta.ime
-未决：PSS 113MB / Java heap 48MB 待优化（扁平化键表可砍一半）；1.5.2 未提交；九宫格仍空；下滑 undo 多 app 无响应；personal.json 两条裸串残留（"gungg""wcaim"）
-下一步：git add -A && git commit -m "feat(v1.5.2): 词库整体替换为白霜拼音"；然后跑全量检测清单（每个按钮点一遍 / 记忆置顶 / 字库抽样 20 码 / 断网与空输入等异常路径）
-验收标准：任意常用码候选无乱码无空格键；连续输入 5 分钟 PSS 不再爬升；切走再切回 Eta 不崩；三面板（剪贴板/常用语/宫格）在真实键盘可开可用
+## 交接 ｜ Eta 输入法 1.5.3 收尾 ｜ 2026-12-10 22:5x
+目标：词库换白霜（≤10MB）+ 静态全量检测修复 + 源码上 GitHub
+已完成（证据）：词库 6.51MB / 274,486 键 / 352,458 词（白霜 rime-frost）；APK 4,553,014 B / versionCode 9 装机 Success；JVM 桩 20 码全对（加载 887ms、简拼索引 273,831、kaolv→考虑、gailv→概率、nver→女儿、记忆置顶 pinned=true）；静态检测 A1/A2/A3/B6/B9/C1 已修；commit 638721d 已推 GitHub（远端 main = 638721d，pinyin.txt 6,822,999 B 与 EngineHolder.kt 均已核对在库）
+未决：真机复验 1.5.3 候选（用户要求不动屏幕）；候选栏小布样式；九宫格空按钮；B1–B8 + C 类（见 §7.3）；内存 113MB → 目标 60MB（§7.4）
+下一步（不用点屏幕）：按 §7.4 Step 1 扁平化 PinyinEngine 键表（改 loadDict/rankQuery，JVM 桩可验，实测 54.91→14.91MB），或按 §7.3 先修 B3/B4/B5 三条体验项
+验收标准：JVM 桩 20 码首屏不变；加载 <1s；真机上连续输入 5 分钟 PSS 稳定；候选无裸拼音串上屏
 ```
