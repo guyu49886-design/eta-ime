@@ -14,7 +14,15 @@
 
 ![打一个 i：候选 12 个，首候选实心胶囊；键帽底部是韵母提示](docs/screenshots/keyboard-candidates.png)
 
-> 以上截图取自 v1.2.0 实机渲染（晴空蓝主题、小鹤双拼）。`docs/screenshots/` 里只保留当前版本外观，旧的 1.0.0 截图已删除。
+![设置页：一级大字号入口 + 底部液态玻璃 Dock](docs/screenshots/settings-home.png)
+
+![外观页：切 Tab 时药丸在两项之间滑动，宽度也跟着变](docs/screenshots/settings-look.png)
+
+![主题选择：5 套配色带色点，勾选当前项](docs/screenshots/settings-theme.png)
+
+![深灰主题：Dock 换成 #1A1E24 半透明胶囊 + 纯黑投影](docs/screenshots/settings-dark.png)
+
+> 以上截图取自 v1.3.0 实机渲染（1200×2670 虚拟屏，晴空蓝 / 深灰主题，小鹤双拼）。`docs/screenshots/` 里只保留当前版本外观，旧的 1.0.0 与 1.2.0 早期截图已删除。
 
 ---
 
@@ -204,6 +212,15 @@ bash tools/make_keystore.sh   # 生成 keystore/eta-ime.jks + 随机口令 passw
 - 不支持 Anthropic / Gemini 原生协议；不支持多用户/工作资料
 - 虚拟显示下系统不会把输入法挂上去（`mBoundToMethod=false`），所以自动化验证走的是「键盘外观预览」页（同一套 `KeyboardView` / `Layouts` / `Palette` / `PinyinEngine`）；虚拟屏号会变（本机实测从 40 变成 41），用 `dumpsys display | grep mDisplayId` 现查再 `am start --display <id>`
 ## 10. 变更记录
+
+### 1.3.0
+- **设置页整体重做**：一级页面只留大字号入口行（21sp 标题 + 13sp 副值 + `›`），点进去才是选择器／开关／滑杆；标题区统一成「mono 小标 + 34sp 粗标题 + 34×4dp 主题色短线」
+- 底部换成自绘 **GlassDock**（`SettingsActivity.GlassDock`，纯 Canvas）：浮动玻璃胶囊 + 外投影 + 顶部高光，选中项长出一枚按主题色 13% 染色的药丸，切 Tab 时药丸**中心点与宽度同时插值**（260ms `PathInterpolator`）
+- Dock 图标四个全部自绘：键盘 / 对比圆 / 三根竖条 / 两个相交圆；未选中只显示图标，选中才带 13sp 标签
+- 按下反馈统一成 `RippleDrawable` 水波纹 + 0.985 缩放回弹；开关改成自绘 Toggle（44×30dp，170ms 滑动）
+- 修：自绘 Toggle 关态因为混合函数强制 alpha=255 变成纯黑，现按主题取灰
+- 修：Dock 与系统手势条重叠，接 `WindowInsets` 后底部间距 = 14dp + 系统栏高度，内容区底部留白同步加
+- 返回键分层：先退二级页面 → 再退到「输入」→ 再退出
 
 ### 1.1.0
 - 新增 **六种主流双拼**：小鹤（默认）／自然码／微软／搜狗／智能ABC／紫光，共享同一套词库

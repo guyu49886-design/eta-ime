@@ -23,8 +23,8 @@ KOTLINC="$SDK/kotlinc/bin/kotlinc"
 JAVA21="${JAVA21_HOME:-/usr/lib/jvm/java-21-openjdk-arm64}"
 
 APPID="com.eta.ime"
-VERSION_CODE="3"
-VERSION_NAME="1.2.0"
+VERSION_CODE="4"
+VERSION_NAME="1.3.0"
 
 MODE="${1:-release}"
 BUILD="$ROOT/build"
