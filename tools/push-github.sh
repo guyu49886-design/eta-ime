@@ -11,7 +11,11 @@
 # 对非 ASCII 路径兼容性不稳，所以默认用 eta-ime 作为 slug，展示名仍写「Eta 输入法」。
 set -euo pipefail
 
+# token 优先取环境变量；没有就读本机私有文件（600，不在仓库里），免得每次手输
 TOKEN="${GH_TOKEN:-}"
+if [ -z "$TOKEN" ] && [ -f "$HOME/.config/eta-ime/gh_token" ]; then
+    TOKEN="$(tr -d '\r\n' < "$HOME/.config/eta-ime/gh_token")"
+fi
 NAME="${1:-eta-ime}"
 RELEASE_TAG="${2:-}"
 if [ -z "$TOKEN" ]; then
