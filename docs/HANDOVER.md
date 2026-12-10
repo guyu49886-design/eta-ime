@@ -1,4 +1,4 @@
-# 交接文档 · Eta 输入法（1.4.0 收尾）
+# 交接文档 · Eta 输入法（1.5.0 收尾）
 
 > 写于 2026-12-10 18:5x（设备本地时间），交接给「下一个窗口」的 AI 或本人。
 > 读这一份就能接着干，不需要回溯聊天记录。
@@ -9,9 +9,12 @@
 
 ## 0. 一句话现状
 
-1.4.0 已完成并装到设备（`com.eta.ime`，versionCode 5），**未发版、未推 GitHub**（用户本轮明令禁止发版）。
-本轮四条需求（UI 回退 / 字库重做 / 键盘按参考图重做 + 可自定义 / 插件·Skill·记忆）全部落地并在虚拟屏出图验收；
-唯一还没验的是「真机把本输入法设为默认后，在真实输入框里敲 `bzd` → 首位「不知道」、选词后同码置顶」这条链路。
+1.5.0 已编译并装到设备（`com.eta.ime`，versionCode 6 / versionName 1.5.0，APK 2,984,246 B），**已 commit（f5ece61）、未发版、未推 GitHub**。
+1.5.0 相对 1.4.0 的增量：剪贴板/常用语/功能宫格三个**独立面板**（铺满键盘区，与候选栏彻底分开）、小布（oplus）外观方案、深色模式贯通到 IME 本体、
+设置页 4 处 `addView` 嵌套崩溃修复、tools/data 进 .gitignore。
+已真机验收：设置页四个 tab（主页/功能/美化/设置）与其下全部子页可开可返回，无崩溃；主题页、个性化记忆页、插件页、Skill 页（含命中测试「周报」→写作助手）、记忆页均正常；深色主题在设置页生效。
+引擎回归（jvm-cand）：16 个验收码首屏全对，`bzd`→不知道 4ms，选词置顶 pinned=true，双拼 nihc→你好。
+**仍没验的两条**：① 真实输入框里敲 `bzd`（需把本输入法设为默认，当前默认被系统回退成微信输入法）；② 三个面板在真实键盘上点开。
 
 ---
 
@@ -180,7 +183,12 @@ python3 tools/sim_cand.py --batch               # 纯 Python 复刻，秒回
 
 未验（下一步要做的）：
 
-- [ ] **真机默认输入法**：`ime set com.eta.ime/.ImeService` 后在真实输入框敲 `bzd`，确认候选栏首位「不知道」；选别的词再敲同码确认置顶。这是唯一没在真实 IME 窗口跑过的核心链路。
+- [x] 设置页全入口真机遍历（虚拟屏）：主页 / 功能（下滑手势、剪切板增强、触感反馈、触感音效、常用语管理、用户词库、全量备份、输入法底栏、其他）/ 美化（主题、主题编辑、键盘布局、键盘布局编辑、布局精简、键盘方案）/ 设置（外观设置、日志等级、导出诊断包、Root 工具、AI 提示词、Eta 连接、插件、Skill、记忆）全部可开可返回，**零崩溃**（18:44 那批 `addView` 崩溃已修）
+- [x] Skill 命中测试真机跑通：「帮我把这周的周报写一下」→ 命中：写作助手（触发词「周报」在第 7 个字），前置提示词已拼入
+- [x] 深色主题目检（设置页）：`dark_mode=auto` 下整页深色渲染正确
+- [ ] **真机默认输入法**：`ime set com.eta.ime/.ImeService` 后在真实输入框敲 `bzd`，确认候选栏首位「不知道」；选别的词再敲同码确认置顶。**本次已执行 ime set 成功，但随后默认输入法被系统回退成 `com.tencent.wetype/.plugin.hld.WxHldService`（项目 notes 里需跟进原因，可能是 ColorOS 的 `SecurityInputMethodSwitcher` 或用户手动切回）**
+- [ ] 三个独立面板（剪贴板 / 常用语 / 功能宫格）在**真实键盘**上点开 —— 需先解决上一条
+- [ ] 深色 / 黑白主题下的**键盘本体**目检（设置页已验，键盘需 IME 窗口）
 - [ ] 键盘上的插件动作段与 `SkillStore.augment` 的真实请求文本（需要 IME 窗口，虚拟屏不挂输入法）
 - [ ] 深色 / 黑白主题的键盘与设置页目检（只验了浅色）
 - [ ] 符号页、表情页在 4dp 圆角新几何下的观感
@@ -216,12 +224,12 @@ python3 tools/sim_cand.py --batch               # 纯 Python 复刻，秒回
 
 ## 9. 关键数据快照
 
-- APK：`build/EtaIME-1.4.0-release.apk`，2,971,958 B；versionCode 5 / versionName 1.4.0
+- APK：`build/EtaIME-1.5.0-release.apk`，2,984,246 B；versionCode 6 / versionName 1.5.0（1.4.0 的 2,971,958 B 已作废）
 - 签名：DN `CN=EtaIME (personal build), OU=Personal, O=etaimelab, C=CN`；证书 SHA-256 `a323884958a375c6f8ffcb97b02c5914298811f17395a84e677cb1ce10813b29`
 - 词库：`assets/pinyin.txt` 4,003,069 B / 164,973 键 / 235,892 条；`assets/shuangpin.txt` 33,133 B / 2,580 行
 - 性能：词库加载 449ms（后台线程），首屏候选 0–3ms
 - 设备状态：默认输入法仍是微信输入法 `com.tencent.wetype`，Eta 保持已启用但**未设为默认**（所以上面的「真机链路」未验）
-- Git：仓库在 `/workspace/eta-ime`，HEAD = `5370f71 feat(v1.4.0)…`；本轮改动**全部未提交**（11 改 / 1 删 / 18 新增），要不要提交等你一句话
+- Git：仓库在 `/workspace/eta-ime`，HEAD = `f5ece61 feat(v1.5.0)…`；46 项改动已全部提交，工作区干净。`tools/data/`（含 3.1MB `wetype_words.txt`）已加入 .gitignore —— 它是 `gen_dict2.py` 的构建期输入，可由 `tools/extract_wetype.py` 从微信 APK 重新抽取
 
 ---
 
@@ -238,10 +246,10 @@ python3 tools/sim_cand.py --batch               # 纯 Python 复刻，秒回
 ## 11. 交接卡（五行版）
 
 ```
-## 交接 ｜ Eta 输入法 1.4.0 收尾 ｜ 2026-12-10
-目标：四条需求（UI 回退 1.3.0 / 微信字库反编译重做 / 键盘按参考图重做且可自定义 / 插件·Skill·记忆）全部落地并装机验收
-已完成（证据）：build/EtaIME-1.4.0-release.apk 2.97MB 装机成功；虚拟屏出图验收主页·设置·插件·Skill·记忆·布局编辑器·键盘预览；tools/jvm-cand/run.sh 实测 bzd→不知道 3ms、15 码首屏全对、选词置顶 pinned=true；Skill 命中「周报」→写作助手；syncSamples 设备上升级成功
-未决：真机默认输入法链路未验；插件动作/augment 未在 IME 窗口实跑；回车不发 performEditorAction；九宫格/手写是空按钮；深色未目检；改动未提交 git
-下一步（第一条命令）：ime set com.eta.ime/.ImeService（或在设置→系统输入法里切），在微信输入框敲 bzd 看首位候选
-验收标准：bzd 首位「不知道」；选别的词后再敲 bzd 该词置顶；键盘顶栏 8 键与四行布局与参考图一致；插件/Skill/记忆三页数据可增删
+## 交接 ｜ Eta 输入法 1.5.0 收尾 ｜ 2026-12-10 20:5x
+目标：三条增量（独立面板 / 小布外观 / 深色贯通）+ 全量 bug 检测，做到「能直接日常用」
+已完成（证据）：build/EtaIME-1.5.0-release.apk 2,984,246 B 装机成功（versionCode 6）；commit f5ece61 干净；设置页四 tab 与全部子页真机零崩溃；Skill 命中测试「周报」→写作助手；jvm-cand 16 码全对、bzd→不知道 4ms、置顶 pinned=true；字库体检 164,973 键 / 235,892 词条 / 0 非字母键
+未决：默认输入法被系统回退成微信输入法（ime set 成功过但被改回，原因待查）；真实输入框敲 bzd 未验；三面板未在真实键盘点开；键盘本体深色未目检；回车不发 performEditorAction；九宫格/手写是空按钮
+下一步（第一条命令）：settings put secure default_input_method com.eta.ime/.ImeService，然后立刻 dumpsys input_method | grep mCurMethodId 确认切换是否被系统改写；若被改写，查 ColorOS SecurityInputMethodSwitcher 与「输入法安全键盘」开关
+验收标准：bzd 首位「不知道」；选别的词后再敲 bzd 该词置顶；键盘顶栏 8 键与四行布局与参考图一致；剪贴板/常用语/功能宫格三个面板能在真实键盘点开并可用；深色下键盘与三面板不发白
 ```
