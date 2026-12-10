@@ -4,6 +4,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.media.AudioManager
@@ -123,7 +124,10 @@ class ImeService : InputMethodService() {
             isHorizontalScrollBarEnabled = false
             addView(bar, ViewGroup.LayoutParams(WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
-        root.addView(barScroll, LinearLayout.LayoutParams(MATCH_PARENT, dp(46)))
+        root.addView(barScroll, LinearLayout.LayoutParams(MATCH_PARENT, dp(50)))
+        // 候选条与键盘之间一条 1dp 的分隔，避免「一片白」看不出层次
+        root.addView(View(this).apply { setBackgroundColor(palette.keyStroke) },
+            LinearLayout.LayoutParams(MATCH_PARENT, dp(1)))
 
         keyboard = KeyboardView(this).apply {
             this.palette = this@ImeService.palette
@@ -191,6 +195,10 @@ class ImeService : InputMethodService() {
             }
             it.zh = zh
             it.shift = shift
+            it.hints = if (zh && prefs.showRimeHints && Schemes.isShuangpin(scheme)) {
+                Schemes.ensureLoaded(this)
+                Schemes.rimeHints(scheme)
+            } else emptyMap()
         }
     }
 
@@ -333,15 +341,32 @@ class ImeService : InputMethodService() {
 
     private fun commitCandidate(ic: InputConnection, text: String) {
         ic.commitText(text, 1)
-        if (composing.isNotEmpty()) pinyin.learn(composing.toString(), text)
+        learnFromCode(text)
         composing.setLength(0)
         showActionBar()
     }
 
     private fun commitRaw(ic: InputConnection) {
         if (composing.isEmpty()) return
-        ic.commitText(candidates.firstOrNull() ?: composing.toString(), 1)
+        val word = candidates.firstOrNull() ?: composing.toString()
+        ic.commitText(word, 1)
+        learnFromCode(word)
         composing.setLength(0)
+    }
+
+    /**
+     * 记住这次上屏的词。
+     * 双拼必须先把按键码还原成全拼再存：之前直接拿 composing（按键码）当拼音存，
+     * 下次同样的码在词库里永远查不到，等于白记——这就是「打字不会记住」的根因。
+     */
+    private fun learnFromCode(word: String) {
+        val code = composing.toString()
+        if (code.isEmpty() || word.isEmpty()) return
+        val py = if (Schemes.isShuangpin(scheme)) {
+            Schemes.ensureLoaded(this)
+            Schemes.decode(scheme, code).firstOrNull() ?: code
+        } else code
+        pinyin.learn(py, word)
     }
 
     // ---------------- 顶栏 ----------------
@@ -368,6 +393,31 @@ class ImeService : InputMethodService() {
                 it.marginEnd = dp(4)
             }
             onClick?.let { setOnClickListener { it() } }
+        }
+    }
+
+    /** 候选胶囊：首候选实心强调色，其余白底描边，比原来「纯文字 + 序号」好认也好点 */
+    private fun candChip(text: String, primary: Boolean, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            setText(text)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, if (primary) 16f else 15f)
+            isSingleLine = true
+            setTextColor(if (primary) palette.onAccent else palette.text)
+            if (primary) setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
+            gravity = Gravity.CENTER
+            setPadding(dp(15), dp(7), dp(15), dp(7))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(17).toFloat()
+                setColor(if (primary) palette.accent else palette.keyFunc)
+                if (!primary) setStroke(dp(1), palette.keyStroke)
+            }
+            isClickable = true
+            setOnClickListener { onClick() }
+            layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).also {
+                it.marginStart = dp(3)
+                it.marginEnd = dp(3)
+                it.bottomMargin = dp(1)
+            }
         }
     }
 
@@ -428,8 +478,7 @@ class ImeService : InputMethodService() {
             return
         }
         candidates.take(24).forEachIndexed { i, word ->
-            val label = if (i == 0) word else "$i. $word"
-            b.addView(chip(label, Color.TRANSPARENT, if (i == 0) palette.accent else palette.text) {
+            b.addView(candChip(word, i == 0) {
                 currentInputConnection?.let { commitCandidate(it, word) }
             })
         }

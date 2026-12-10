@@ -63,6 +63,41 @@ object Schemes {
         }
     }
 
+
+    /**
+     * 键位提示：键 -> 这个键在本方案里代表的主要韵母（例：小鹤 k = ing）。
+     * 只给「需要背键位」的双拼用，全拼下返回空表。
+     */
+    fun rimeHints(scheme: String): Map<String, String> {
+        val t = tables[scheme] ?: return emptyMap()
+        val count = HashMap<Char, HashMap<String, Int>>()
+        for ((code, sylls) in t) {
+            if (code.length != 2) continue
+            val m = count.getOrPut(code[1]) { HashMap() }
+            for (syl in sylls) {
+                val rime = rimeOf(syl)
+                if (rime.isEmpty()) continue
+                m[rime] = (m[rime] ?: 0) + 1
+            }
+        }
+        val out = HashMap<String, String>(count.size)
+        for ((key, m) in count) {
+            // 一个键只标一个韵母：键帽本来就窄，标两个必然挤成一团
+            val first = m.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).firstOrNull() ?: continue
+            out[key.toString()] = first.key
+        }
+        return out
+    }
+
+    private fun rimeOf(syllable: String): String {
+        val s = syllable.lowercase()
+        return when {
+            s.startsWith("zh") || s.startsWith("ch") || s.startsWith("sh") -> s.substring(2)
+            s.isNotEmpty() && s[0] in "bpmfdtnlgkhjqxrzcsywv" -> s.substring(1)
+            else -> s
+        }
+    }
+
     /**
      * 把一串双拼按键码解成全拼串（可能有多个候选）。
      * 最后一个键单独出现（半截输入）时按前缀展开，好让候选条立刻有东西。

@@ -46,6 +46,13 @@ class KeyboardView @JvmOverloads constructor(
             invalidate()
         }
 
+    /** 双拼键位提示：键名 -> 该键在这个方案里代表的韵母（例：小鹤 k -> "ing"）。空表示不显示 */
+    var hints: Map<String, String> = emptyMap()
+        set(v) {
+            field = v
+            invalidate()
+        }
+
     /** (被按下的键, 是否长按) */
     var onKey: ((Key, Boolean) -> Unit)? = null
     var onFeedback: (() -> Unit)? = null
@@ -61,9 +68,13 @@ class KeyboardView @JvmOverloads constructor(
         typeface = Typeface.create("sans-serif", Typeface.NORMAL)
     }
     private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.CENTER
+        textAlign = Paint.Align.RIGHT
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val iconCache = HashMap<Int, Drawable>()
     private val handler = Handler(Looper.getMainLooper())
 
@@ -102,8 +113,8 @@ class KeyboardView @JvmOverloads constructor(
 
     init {
         density = resources.displayMetrics.density
-        gap = 4f * density
-        radius = 9f * density
+        gap = 5f * density
+        radius = 11f * density
         isClickable = true
     }
 
@@ -137,7 +148,7 @@ class KeyboardView @JvmOverloads constructor(
                 list.add(
                     RectF(
                         x,
-                        ri * rowH + gap,
+                        ri * rowH + gap + (if (ri == 0) dp(2f) else 0f),
                         x + kw,
                         (ri + 1) * rowH - gap
                     )
@@ -156,6 +167,12 @@ class KeyboardView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (rects.isEmpty()) rebuildRects()
+        // 键盘底板做一层极轻的上下渐变，比一整片纯色更有「面」的感觉
+        val end = if (palette.dark) shade(palette.bg, 1.10f) else shade(palette.bg, 0.955f)
+        bgPaint.shader = android.graphics.LinearGradient(
+            0f, 0f, 0f, height.toFloat(), palette.bg, end, android.graphics.Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
         if (rects.isEmpty()) return
 
         for (ri in rects.indices) {
@@ -164,12 +181,21 @@ class KeyboardView @JvmOverloads constructor(
                 val key = row[ci]
                 val r = rects[ri][ci]
                 val isChar = key.type == KeyType.CHAR
+                val pressed = ri == pressedRow && ci == pressedCol
+                // 键帽底下的投影用「偏移一层的圆角矩形」画：比 shadowLayer 稳，硬件加速下不掉帧
+                keyPaint.color = if (palette.dark) 0x38000000 else 0x14000000
+                canvas.drawRoundRect(
+                    r.left, r.top + dp(1.4f), r.right, r.bottom + dp(1.4f), radius, radius, keyPaint
+                )
                 keyPaint.color = when {
-                    ri == pressedRow && ci == pressedCol -> palette.keyPressed
+                    pressed -> palette.keyPressed
                     isChar || key.type == KeyType.SPACE -> palette.key
                     else -> palette.keyFunc
                 }
                 canvas.drawRoundRect(r, radius, radius, keyPaint)
+                strokePaint.color = palette.keyStroke
+                strokePaint.strokeWidth = dp(1f)
+                canvas.drawRoundRect(r, radius, radius, strokePaint)
 
                 val cy = r.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
                 when {
@@ -206,6 +232,22 @@ class KeyboardView @JvmOverloads constructor(
                         canvas.drawText(label, r.centerX(), cy, textPaint)
                     }
                 }
+                if (isChar) {
+                    val hint = hints[key.label]
+                    if (!hint.isNullOrEmpty()) {
+                        hintPaint.color = palette.hint
+                        var size = dp(10f)
+                        hintPaint.textSize = size
+                        val maxW = r.width() - dp(13f)
+                        var w = hintPaint.measureText(hint)
+                        while (w > maxW && size > dp(7f)) {
+                            size -= dp(0.4f)
+                            hintPaint.textSize = size
+                            w = hintPaint.measureText(hint)
+                        }
+                        canvas.drawText(hint, r.right - dp(6.5f), r.bottom - dp(6f), hintPaint)
+                    }
+                }
             }
         }
 
@@ -222,6 +264,17 @@ class KeyboardView @JvmOverloads constructor(
             textPaint.textSize = dp(20f)
             canvas.drawText(t, box.centerX(), box.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f, textPaint)
         }
+    }
+
+    /** 把颜色按比例调亮/调暗（<1 变暗，>1 变亮），用来做底板渐变 */
+    private fun shade(color: Int, factor: Float): Int {
+        fun ch(v: Int): Int = ((v * factor).toInt()).coerceIn(0, 255)
+        return android.graphics.Color.argb(
+            android.graphics.Color.alpha(color),
+            ch(android.graphics.Color.red(color)),
+            ch(android.graphics.Color.green(color)),
+            ch(android.graphics.Color.blue(color)),
+        )
     }
 
     private fun icon(res: Int, tint: Int): Drawable {

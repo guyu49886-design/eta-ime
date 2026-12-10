@@ -206,6 +206,9 @@ class SettingsActivity : Activity() {
             text("双拼下点中/英键上方的「中/英」是切中英，长按它可以直接换方案；微软/搜狗/紫光的 ing 在分号键上。", 12, muted)
                 .apply { setPadding(0, dp(8), 0, 0) }
         )
+        c.addView(rowSwitch("显示双拼键位提示（键帽右下角的小韵母）", prefs.showRimeHints) { on ->
+            prefs.showRimeHints = on
+        })
 
         c.addView(label("主题"))
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }

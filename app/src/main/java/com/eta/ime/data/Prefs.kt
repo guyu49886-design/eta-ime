@@ -55,6 +55,11 @@ class Prefs(ctx: Context) {
         set(v) = put("theme", v)
 
     /** 输入方案：qp 全拼 / flypy 小鹤 / zrm 自然码 / mspy 微软 / sogou 搜狗 / abc / ziguang */
+    /** 双拼键位提示（键帽右下角的小韵母），默认开 */
+    var showRimeHints: Boolean
+        get() = sp.getBoolean("show_rime_hints", true)
+        set(v) = put("show_rime_hints", v)
+
     var scheme: String
         get() = sp.getString("input_scheme", "qp") ?: "qp"
         set(v) = put("input_scheme", v)

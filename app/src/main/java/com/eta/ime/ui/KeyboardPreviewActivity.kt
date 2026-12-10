@@ -108,6 +108,10 @@ class KeyboardPreviewActivity : Activity() {
         kv = KeyboardView(this).apply {
             palette = pal
             rows = if (Schemes.usesSemicolon(scheme)) Layouts.letters27() else Layouts.letters
+            if (Schemes.isShuangpin(scheme) && prefs.showRimeHints) {
+                Schemes.ensureLoaded(this@KeyboardPreviewActivity)
+                hints = Schemes.rimeHints(scheme)
+            }
             this.shift = false
             onFeedback = { }
             onKey = { key, _ -> onKey(key.type, key.label) }
